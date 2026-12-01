@@ -2,9 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createAppServer } from '../src/app.js';
 
-async function setup(t, sent) {
+async function setup(
+    t, sent, allowedEmails = ['reset@example.com']
+) {
     const server = createAppServer({
         databasePath: ':memory:',
+        passwordResetAllowedEmails: allowedEmails,
         sendPasswordResetEmail: async data => {
             sent.push(data);
         },
@@ -169,4 +172,38 @@ test('email reset enforces cooldown and wrong-code limit', {
     );
 
     assert.equal(locked.status, 400);
+});
+
+test('unverified email cannot recover an account', {
+    timeout: 10000,
+}, async t => {
+    const sent = [];
+    const { post, store } = await setup(t, sent, []);
+
+    const response = await post(
+        '/api/auth/password-reset/email/start',
+        { email: 'reset@example.com' }
+    );
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ok: true });
+    assert.equal(sent.length, 0);
+
+    const confirm = await post(
+        '/api/auth/password-reset/email/confirm',
+        {
+            email: 'reset@example.com',
+            code: '00000000',
+            newPassword: 'new-password-123456',
+        }
+    );
+
+    assert.equal(confirm.status, 400);
+
+    assert.ok(
+        store.verifyCredentials(
+            'reset@example.com',
+            'original-password-123'
+        )
+    );
 });

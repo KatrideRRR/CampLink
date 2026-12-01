@@ -600,6 +600,24 @@ export function createAppServer(options = {}) {
     });
 
 
+    // Only manually verified pilot emails can recover passwords.
+    // Empty allowlist means recovery is disabled.
+    const recoveryEmailSource =
+        options.passwordResetAllowedEmails ??
+        process.env.CAMPLINK_PASSWORD_RESET_ALLOWED_EMAILS ??
+        '';
+
+    const recoveryEmailItems =
+        Array.isArray(recoveryEmailSource)
+            ? recoveryEmailSource
+            : String(recoveryEmailSource).split(',');
+
+    const allowedRecoveryEmails = new Set(
+        recoveryEmailItems
+            .map(value => String(value).trim().toLowerCase())
+            .filter(Boolean)
+    );
+
     // Public password recovery, with generic responses.
     const resetAttempts = new Map();
 
@@ -753,9 +771,9 @@ export function createAppServer(options = {}) {
                 randomInt(0, 100000000)
             ).padStart(8, '0');
 
-            const request = store.startEmailPasswordReset(
-                email, code
-            );
+            const request = allowedRecoveryEmails.has(email)
+                ? store.startEmailPasswordReset(email, code)
+                : null;
 
             if (request) {
                 try {
@@ -772,9 +790,10 @@ export function createAppServer(options = {}) {
                         request.userId, code
                     );
 
-                    return res.status(503).json({
-                        error: 'Email delivery unavailable',
-                    });
+                    // Do not disclose whether the email exists.
+                    console.warn(
+                        '[PasswordReset] Email delivery failed'
+                    );
                 }
             }
 
@@ -789,8 +808,19 @@ export function createAppServer(options = {}) {
         (req, res) => {
             res.set('Cache-Control', 'no-store');
 
+            const recoveryEmail =
+                typeof req.body?.email === 'string'
+                    ? req.body.email.trim().toLowerCase()
+                    : '';
+
+            if (!allowedRecoveryEmails.has(recoveryEmail)) {
+                return res.status(400).json({
+                    error: 'Invalid or expired reset code',
+                });
+            }
+
             const result = store.confirmEmailPasswordReset(
-                req.body?.email,
+                recoveryEmail,
                 req.body?.code,
                 req.body?.newPassword
             );
