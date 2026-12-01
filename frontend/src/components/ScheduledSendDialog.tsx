@@ -26,6 +26,8 @@ export function ScheduledSendDialog({
     onClose,
     onSchedule,
 }: Props) {
+    const [dialogOpenedAt] = useState(() => Date.now());
+
     const [value, setValue] = useState(() =>
         localDateTime(new Date(Date.now() + 3600000))
     );
@@ -144,10 +146,10 @@ export function ScheduledSendDialog({
                         type="datetime-local"
                         value={value}
                         min={localDateTime(
-                            new Date(Date.now() + 60000)
+                            new Date(dialogOpenedAt + 60000)
                         )}
                         max={localDateTime(
-                            new Date(Date.now() + 90 * 86400000)
+                            new Date(dialogOpenedAt + 90 * 86400000)
                         )}
                         onChange={event => {
                             setValue(event.target.value);

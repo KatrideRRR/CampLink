@@ -1,5 +1,9 @@
 import { useRef, useState } from 'react';
 import { formatVoiceTime } from '../services/voice-visualization';
+import {
+    pauseOtherVoicePlayers,
+    playNextVoice,
+} from '../services/voice-playback';
 
 type Props = {
     url: string;
@@ -50,11 +54,15 @@ export function VoiceMessagePlayer({
                 ref={audioRef}
                 src={url}
                 preload="metadata"
-                onPlay={() => setPlaying(true)}
+                onPlay={event => {
+                    pauseOtherVoicePlayers(event.currentTarget);
+                    setPlaying(true);
+                }}
                 onPause={() => setPlaying(false)}
-                onEnded={() => {
+                onEnded={event => {
                     setPlaying(false);
                     setPosition(0);
+                    void playNextVoice(event.currentTarget);
                 }}
                 onTimeUpdate={event => {
                     setPosition(event.currentTarget.currentTime);

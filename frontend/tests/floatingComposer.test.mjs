@@ -22,8 +22,8 @@ test('mobile composer uses a floating rounded layout', () => {
         /\.messenger\.is-mobile \.composer \{/
     );
 
-    assert.match(floating, /border-radius: 30px/);
-    assert.match(floating, /margin: 0 12px 9px/);
+    assert.match(floating, /border-radius: 24px/);
+    assert.match(floating, /margin: 0 10px 6px/);
 });
 
 test('recording keeps a stable composer height', () => {
@@ -32,7 +32,7 @@ test('recording keeps a stable composer height', () => {
         /\.composer\.is-voice-recording \{/
     );
 
-    assert.match(floating, /min-height: 62px/);
+    assert.match(floating, /min-height: 46px/);
     assert.match(floating, /animation: none/);
 });
 

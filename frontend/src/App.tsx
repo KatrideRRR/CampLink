@@ -39,6 +39,11 @@ import {
     decideSession,
     readOfflineMessages,
     readOfflineUser,
+    recallOfflineMessage,
+    replaceOfflineMessages,
+    hideOfflineMessageForUser,
+    hideOfflineChatForUser,
+    type ChatVisibility,
     saveOfflineContacts,
     saveOfflineMessages,
     saveOfflineUser,
@@ -100,6 +105,7 @@ import {
     type LoginCredentials,
 } from './components/LoginForm';
 import { VoiceRecordingBar } from './components/VoiceRecordingBar';
+import { PasswordResetForm } from './components/PasswordResetForm';
 import { HoldToSendButton } from './components/HoldToSendButton';
 import {
     classifyVoiceGesture,
@@ -136,6 +142,10 @@ import {
 import { PasskeySetupPrompt } from './components/PasskeySetupPrompt';
 import { ScheduledSendDialog } from './components/ScheduledSendDialog';
 import {
+    DeleteActionSheet,
+    type DeleteChoice,
+} from './components/DeleteActionSheet';
+import {
     listScheduledMessages,
     createScheduledMessage,
     cancelScheduledMessage,
@@ -150,6 +160,9 @@ import {
     loginWithCampLinkPasskey,
 } from './services/passkeys';
 import './App.css';
+import './chat-composer-polish.css';
+
+import './chat-header-islands.css';
 
 type User = {
     id: number;
@@ -159,6 +172,7 @@ type User = {
 
 type ChatMessage = {
     media?: MessageMedia;
+    deletedForAllAt?: string | null;
 
     id: number;
     senderId: number;
@@ -175,6 +189,19 @@ type ChatMessage = {
         emoji: string;
     }[];
 };
+
+type DeletionTarget =
+    | {
+        kind: 'message';
+        peerId: number;
+        messageId: number;
+        isAuthor: boolean;
+        recalled: boolean;
+    }
+    | {
+        kind: 'chat';
+        peerId: number;
+    };
 
 type SendResponse = {
     ok: boolean;
@@ -343,6 +370,8 @@ function App() {
 
     const [registerMode, setRegisterMode] =
         useState(false);
+    const [passwordResetOpen, setPasswordResetOpen] =
+        useState(false);
 
     const [peers, setPeers] = useState<ChatPeer[]>([]);
 
@@ -486,9 +515,6 @@ function App() {
     const galleryInputRef =
         useRef<HTMLInputElement | null>(null);
 
-    const cameraInputRef =
-        useRef<HTMLInputElement | null>(null);
-
     const voiceRecorderRef =
         useRef<MediaRecorder | null>(null);
 
@@ -551,47 +577,6 @@ function App() {
     const [uploadingMedia, setUploadingMedia] =
         useState(false);
 
-    const [mediaMenuOpen, setMediaMenuOpen] =
-        useState(false);
-
-    const mediaMenuRef = useRef<HTMLDivElement | null>(null);
-
-    useEffect(() => {
-        if (!mediaMenuOpen) return;
-
-        const closeOutside = (event: PointerEvent) => {
-            if (
-                !mediaMenuRef.current?.contains(
-                    event.target as Node
-                )
-            ) {
-                setMediaMenuOpen(false);
-            }
-        };
-
-        const closeEscape = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') {
-                setMediaMenuOpen(false);
-            }
-        };
-
-        document.addEventListener(
-            'pointerdown', closeOutside
-        );
-        document.addEventListener(
-            'keydown', closeEscape
-        );
-
-        return () => {
-            document.removeEventListener(
-                'pointerdown', closeOutside
-            );
-            document.removeEventListener(
-                'keydown', closeEscape
-            );
-        };
-    }, [mediaMenuOpen]);
-
     const [queuedMedia, setQueuedMedia] =
         useState<QueuedMedia[]>([]);
     const pendingMedia = queuedMedia.find(
@@ -604,6 +589,12 @@ function App() {
         useState<ChatMessage | null>(null);
     const [reactionMenuMessageId, setReactionMenuMessageId] =
         useState<number | null>(null);
+
+    const [deletionTarget, setDeletionTarget] =
+        useState<DeletionTarget | null>(null);
+
+    const [deletionBusy, setDeletionBusy] = useState(false);
+    const [deletionError, setDeletionError] = useState('');
     const [connected, setConnected] = useState(false);
     const [showOfflineBanner, setShowOfflineBanner] =
         useState(false);
@@ -699,6 +690,46 @@ function App() {
     ]);
     const forceScrollAfterSendRef = useRef(false);
     const nearBottomRef = useRef(true);
+    const composerRef = useRef<HTMLFormElement | null>(null);
+
+    useLayoutEffect(() => {
+        const composer = composerRef.current;
+        const chat = composer?.closest('.chat') as
+            HTMLElement | null;
+
+        if (!composer || !chat) return;
+
+        const updateSpacing = () => {
+            const height = Math.ceil(
+                composer.getBoundingClientRect().height + 8
+            );
+
+            chat.style.setProperty(
+                '--camplink-composer-clearance',
+                `${height}px`
+            );
+
+            if (nearBottomRef.current) {
+                const list = messageListRef.current;
+
+                if (list) {
+                    list.scrollTop = list.scrollHeight;
+                }
+            }
+        };
+
+        updateSpacing();
+
+        const observer = new ResizeObserver(updateSpacing);
+        observer.observe(composer);
+
+        return () => {
+            observer.disconnect();
+            chat.style.removeProperty(
+                '--camplink-composer-clearance'
+            );
+        };
+    }, [selectedPeerId, mobileChatOpen]);
     const previousScrollPeerRef = useRef<number | null>(null);
     const [showJumpToBottom, setShowJumpToBottom] =
         useState(false);
@@ -843,37 +874,6 @@ function App() {
             socket.connect();
         };
 
-        let keyboardFrame: number | null = null;
-
-        const followKeyboardAnimation = () => {
-            if (keyboardFrame !== null) {
-                window.cancelAnimationFrame(keyboardFrame);
-            }
-
-            const finishAt = performance.now() + 420;
-
-            const tick = () => {
-                if (keyboardFollowBottomRef.current) {
-                    const list = messageListRef.current;
-
-                    if (list) {
-                        list.scrollTop = list.scrollHeight;
-                        nearBottomRef.current = true;
-                    }
-                }
-
-                if (performance.now() < finishAt) {
-                    keyboardFrame =
-                        window.requestAnimationFrame(tick);
-                } else {
-                    keyboardFrame = null;
-                }
-            };
-
-            keyboardFrame =
-                window.requestAnimationFrame(tick);
-        };
-
         const scrollToLatest = () => {
             if (!keyboardFollowBottomRef.current) return;
 
@@ -909,14 +909,10 @@ function App() {
             () => {
                 keyboardFollowBottomRef.current =
                     nearBottomRef.current;
-                followKeyboardAnimation();
             }
         );
 
         return () => {
-            if (keyboardFrame !== null) {
-                window.cancelAnimationFrame(keyboardFrame);
-            }
             stopObserving();
         };
     }, []);
@@ -934,6 +930,13 @@ function App() {
                 selectedPeerId
             )
             : [];
+
+    const galleryPhotoIds = timeline.flatMap(item => {
+        if (item.status !== 'confirmed') return [];
+
+        const media = item.message.media;
+        return media?.kind === 'image' ? [media.id] : [];
+    });
 
     function markVisibleMessagesRead() {
         const socket = socketRef.current;
@@ -1552,6 +1555,178 @@ function App() {
             });
         });
 
+
+
+        socket.on('chat:hidden', (event: {
+            peerId: number;
+            messageId: number;
+        }) => {
+            if (
+                !active ||
+                !Number.isSafeInteger(event?.peerId) ||
+                event.peerId <= 0 ||
+                !Number.isSafeInteger(event?.messageId) ||
+                event.messageId <= 0
+            ) {
+                return;
+            }
+
+            hideOfflineMessageForUser(
+                me.id,
+                event.peerId,
+                event.messageId
+            );
+
+            snapshotChatNow(me.id);
+
+            if (selectedPeerRef.current === event.peerId) {
+                setMessages(current =>
+                    current.filter(
+                        item => item.id !== event.messageId
+                    )
+                );
+
+                setReplyTo(current =>
+                    current?.id === event.messageId
+                        ? null
+                        : current
+                );
+
+                setReactionMenuMessageId(current =>
+                    current === event.messageId
+                        ? null
+                        : current
+                );
+            }
+
+            setPeers(current => [...current]);
+        });
+
+        socket.on('chat:cleared', (event: {
+            peerId: number;
+            hiddenThroughMessageId: number;
+        }) => {
+            if (
+                !active ||
+                !Number.isSafeInteger(event?.peerId) ||
+                event.peerId <= 0 ||
+                !Number.isSafeInteger(
+                    event?.hiddenThroughMessageId
+                ) ||
+                event.hiddenThroughMessageId < 0
+            ) {
+                return;
+            }
+
+            hideOfflineChatForUser(
+                me.id,
+                event.peerId,
+                event.hiddenThroughMessageId
+            );
+
+            snapshotChatNow(me.id);
+
+            setPeers(current => {
+                const next = current.filter(
+                    peer => peer.id !== event.peerId
+                );
+
+                saveChatList(me.id, next);
+                saveOfflineContacts(me.id, next);
+
+                return next;
+            });
+
+            if (selectedPeerRef.current === event.peerId) {
+                selectedPeerRef.current = null;
+                setSelectedPeerId(null);
+                setMobileChatOpen(false);
+                setMessages([]);
+                setDraft('');
+                setReplyTo(null);
+                setReactionMenuMessageId(null);
+                setNewMessageAtBottom(null);
+            }
+        });
+
+        socket.on('chat:deleted', (event: {
+            messageId: number;
+            senderId: number;
+            recipientId: number;
+            deletedForAllAt: string;
+        }) => {
+            if (
+                !active ||
+                !Number.isSafeInteger(event?.messageId) ||
+                event.messageId <= 0 ||
+                typeof event.deletedForAllAt !== 'string' ||
+                !Number.isFinite(
+                    Date.parse(event.deletedForAllAt)
+                )
+            ) {
+                return;
+            }
+
+            const peerId = event.senderId === me.id
+                ? event.recipientId
+                : event.recipientId === me.id
+                    ? event.senderId
+                    : null;
+
+            if (
+                peerId === null ||
+                !Number.isSafeInteger(peerId) ||
+                peerId <= 0
+            ) {
+                return;
+            }
+
+            recallOfflineMessage(
+                me.id,
+                peerId,
+                event.messageId,
+                event.deletedForAllAt
+            );
+
+            snapshotChatNow(me.id);
+
+            if (selectedPeerRef.current === peerId) {
+                setMessages(current => current.map(message => {
+                    if (message.id === event.messageId) {
+                        return {
+                            ...message,
+                            text: 'Сообщение удалено',
+                            deletedForAllAt:
+                                event.deletedForAllAt,
+                            media: undefined,
+                            reactions: [],
+                        };
+                    }
+
+                    if (
+                        message.replyToMessageId ===
+                        event.messageId
+                    ) {
+                        return {
+                            ...message,
+                            replyToText: 'Сообщение удалено',
+                        };
+                    }
+
+                    return message;
+                }));
+
+                setReplyTo(current =>
+                    current?.id === event.messageId
+                        ? null
+                        : current
+                );
+            }
+
+            // Refresh the conversation preview.
+            setPeers(current => [...current]);
+        });
+
         socket.on('chat:new', (message: ChatMessage) => {
 
             const partnerId =
@@ -1564,13 +1739,24 @@ function App() {
                 partnerId
             ).some(existing => existing.id === message.id);
 
-            saveOfflineMessages(
+            const stored = saveOfflineMessages(
                 me.id,
                 partnerId,
                 [message]
             );
 
             snapshotChatNow(me.id);
+
+            const visibleMessage = stored.find(
+                item => item.id === message.id
+            );
+
+            if (
+                !visibleMessage ||
+                visibleMessage.deletedForAllAt
+            ) {
+                return;
+            }
 
             setPeers(current => sortChatList(
                 current.map(peer =>
@@ -1624,14 +1810,14 @@ function App() {
                         sender?.displayName ??
                         sender?.username ??
                         'Новое сообщение',
-                    text: message.text,
+                    text: visibleMessage.text,
                 });
             }
 
             if (notice === 'bottom') {
                 setNewMessageAtBottom({
                     peerId: message.senderId,
-                    text: message.text,
+                    text: visibleMessage.text,
                 });
             }
 
@@ -1681,7 +1867,7 @@ function App() {
                 belongsToChat(message, me.id, peerId)
             ) {
                 setMessages((current) =>
-                    mergeMessages(current, [message])
+                    mergeMessages(current, [visibleMessage])
                 );
             }
         });
@@ -1698,27 +1884,22 @@ function App() {
 
             if (peerId === null) return;
 
-            apiGet<{ messages: ChatMessage[] }>(
+            apiGet<{ messages: ChatMessage[]; visibility?: ChatVisibility }>(
                 `/api/messages/${peerId}`
             )
-                .then(({ messages: history }) => {
+                .then(({ messages: history, visibility }) => {
                     if (!active) return;
 
-                    const cached = saveOfflineMessages(
+                    const cached = replaceOfflineMessages(
                         me.id,
                         peerId,
-                        history
+                        history,
+                        undefined,
+                        visibility
                     );
 
                     if (selectedPeerRef.current === peerId) {
-                        setMessages((current) =>
-                            mergeMessages(
-                                current.filter((message) =>
-                                    belongsToChat(message, me.id, peerId)
-                                ),
-                                cached
-                            )
-                        );
+                        setMessages(cached);
                     }
                 })
                 .catch(() => {});
@@ -1776,30 +1957,21 @@ function App() {
             readOfflineMessages(me.id, selectedPeerId)
         );
 
-        apiGet<{ messages: ChatMessage[] }>(
+        apiGet<{ messages: ChatMessage[]; visibility?: ChatVisibility }>(
             `/api/messages/${selectedPeerId}`
         )
-            .then(({ messages: history }) => {
+            .then(({ messages: history, visibility }) => {
                 if (!active) return;
 
-                const cached = saveOfflineMessages(
+                const cached = replaceOfflineMessages(
                     me.id,
                     selectedPeerId,
-                    history
+                    history,
+                    undefined,
+                    visibility
                 );
 
-                setMessages((current) =>
-                    mergeMessages(
-                        current.filter((message) =>
-                            belongsToChat(
-                                message,
-                                me.id,
-                                selectedPeerId
-                            )
-                        ),
-                        cached
-                    )
-                );
+                setMessages(cached);
             })
             .catch(() => {
                 if (
@@ -1855,6 +2027,219 @@ function App() {
                 }
             }
         );
+    }
+
+
+    function openMessageDeletion(message: ChatMessage) {
+        if (!me || selectedPeerId === null) return;
+
+        composerInputRef.current?.blur();
+        setReactionMenuMessageId(null);
+        setDeletionError('');
+
+        setDeletionTarget({
+            kind: 'message',
+            peerId: selectedPeerId,
+            messageId: message.id,
+            isAuthor: message.senderId === me.id,
+            recalled: Boolean(message.deletedForAllAt),
+        });
+    }
+
+    function openChatDeletion(peerId: number) {
+        composerInputRef.current?.blur();
+        setReactionMenuMessageId(null);
+        setDeletionError('');
+        setDeletionTarget({
+            kind: 'chat',
+            peerId,
+        });
+    }
+
+    async function performDeletion(choice: DeleteChoice) {
+        const target = deletionTarget;
+
+        if (!me || !target || deletionBusy) return;
+
+        if (
+            choice === 'all' &&
+            (
+                target.kind !== 'message' ||
+                !target.isAuthor ||
+                target.recalled
+            )
+        ) {
+            return;
+        }
+
+        let route: string;
+
+        if (choice === 'chat' && target.kind === 'chat') {
+            route = `/api/chats/${target.peerId}`;
+        } else if (
+            choice !== 'chat' &&
+            target.kind === 'message'
+        ) {
+            route = `/api/messages/${target.messageId}` +
+                (choice === 'all' ? '/all' : '');
+        } else {
+            return;
+        }
+
+        setDeletionBusy(true);
+        setDeletionError('');
+
+        try {
+            const response = await apiFetch(route, {
+                method: 'DELETE',
+            });
+
+            if (!response.ok) {
+                throw new Error(
+                    `Deletion rejected: ${response.status}`
+                );
+            }
+
+            const result = await response.json() as {
+                hiddenThroughMessageId?: number;
+                deletedForAllAt?: string;
+            };
+
+            if (choice === 'chat') {
+                const through =
+                    result.hiddenThroughMessageId;
+
+                if (
+                    typeof through !== 'number' ||
+                    !Number.isSafeInteger(through) ||
+                    through < 0
+                ) {
+                    throw new Error('Invalid chat response');
+                }
+
+                hideOfflineChatForUser(
+                    me.id,
+                    target.peerId,
+                    through
+                );
+
+                snapshotChatNow(me.id);
+
+                setPeers(current => {
+                    const next = current.filter(
+                        peer => peer.id !== target.peerId
+                    );
+
+                    saveChatList(me.id, next);
+                    saveOfflineContacts(me.id, next);
+
+                    return next;
+                });
+
+                if (selectedPeerRef.current === target.peerId) {
+                    selectedPeerRef.current = null;
+                    setSelectedPeerId(null);
+                    setMobileChatOpen(false);
+                    setMessages([]);
+                    setDraft('');
+                    setReplyTo(null);
+                    setReactionMenuMessageId(null);
+                    setNewMessageAtBottom(null);
+                }
+            } else if (target.kind === 'message') {
+                const messageId = target.messageId;
+
+                if (choice === 'me') {
+                    hideOfflineMessageForUser(
+                        me.id,
+                        target.peerId,
+                        messageId
+                    );
+
+                    snapshotChatNow(me.id);
+
+                    if (selectedPeerRef.current === target.peerId) {
+                        setMessages(current =>
+                            current.filter(item =>
+                                item.id !== messageId
+                            )
+                        );
+
+                        setReplyTo(current =>
+                            current?.id === messageId
+                                ? null
+                                : current
+                        );
+                    }
+                } else {
+                    const at = result.deletedForAllAt;
+
+                    if (
+                        typeof at !== 'string' ||
+                        !Number.isFinite(Date.parse(at))
+                    ) {
+                        throw new Error(
+                            'Invalid recall response'
+                        );
+                    }
+
+                    recallOfflineMessage(
+                        me.id,
+                        target.peerId,
+                        messageId,
+                        at
+                    );
+
+                    snapshotChatNow(me.id);
+
+                    if (selectedPeerRef.current === target.peerId) {
+                        setMessages(current =>
+                            current.map(message => {
+                                if (message.id === messageId) {
+                                    return {
+                                        ...message,
+                                        text: 'Сообщение удалено',
+                                        deletedForAllAt: at,
+                                        media: undefined,
+                                        reactions: [],
+                                    };
+                                }
+
+                                if (
+                                    message.replyToMessageId ===
+                                    messageId
+                                ) {
+                                    return {
+                                        ...message,
+                                        replyToText:
+                                            'Сообщение удалено',
+                                    };
+                                }
+
+                                return message;
+                            })
+                        );
+
+                        setReplyTo(current =>
+                            current?.id === messageId
+                                ? null
+                                : current
+                        );
+                    }
+                }
+
+                setPeers(current => [...current]);
+            }
+
+            setDeletionTarget(null);
+            setDeletionError('');
+        } catch {
+            setDeletionError(
+                'Не удалось удалить. Проверьте соединение и повторите.'
+            );
+        } finally {
+            setDeletionBusy(false);
+        }
     }
 
     function clearMessageTimer() {
@@ -1950,7 +2335,10 @@ function App() {
             return;
         }
 
-        if (isRightSwipe(dx, dy)) {
+        if (
+            isRightSwipe(dx, dy) &&
+            !current.message.deletedForAllAt
+        ) {
             chooseReply(current.message);
             return;
         }
@@ -1984,7 +2372,6 @@ function App() {
     }
 
     function returnToChats() {
-        setMediaMenuOpen(false);
         setNewMessageAtBottom(null);
         if (recordingVoice || voiceStartPendingRef.current) {
             stopVoiceRecording(true);
@@ -2224,7 +2611,6 @@ function App() {
     ]);
 
     function selectPeer(id: number) {
-        setMediaMenuOpen(false);
         setNewMessageAtBottom(null);
         if (
             (recordingVoice || voiceStartPendingRef.current) &&
@@ -2946,7 +3332,6 @@ function App() {
         setVoiceLocked(false);
         setVoiceGestureActive(true);
         setVoiceGestureHint('holding');
-        setMediaMenuOpen(false);
 
         const form = event.currentTarget.closest('form');
         form?.style.setProperty('--voice-lift', '0');
@@ -3260,7 +3645,14 @@ function App() {
                     <h1>CampLink</h1>
                     <p>Связь без границ.</p>
 
-                    {registerMode ? (
+                    {passwordResetOpen ? (
+                        <PasswordResetForm
+                            onBack={() => {
+                                setPasswordResetOpen(false);
+                                setError('');
+                            }}
+                        />
+                    ) : registerMode ? (
                         <RegistrationForm
                             error={error}
                             onSubmit={handleRegister}
@@ -3274,6 +3666,10 @@ function App() {
                             error={error}
                             onSubmit={handleLogin}
                             onPasskeyLogin={handlePasskeyLogin}
+                            onForgotPassword={() => {
+                                setError('');
+                                setPasswordResetOpen(true);
+                            }}
                             onRegister={() => {
                                 setError('');
                                 setRegisterMode(true);
@@ -3544,13 +3940,13 @@ function App() {
                                     <path d="m15 18-6-6 6-6" />
                                 </svg>
                             </button>
-                            <div className="avatar">
-                                {(selectedPeer.displayName ?? selectedPeer.username)[0].toUpperCase()}
-                            </div>
 
-                            <div>
+                            <div className="chat-header-identity">
                                 <span className="contact-name-row">
-                                    <strong>{selectedPeer.displayName ?? selectedPeer.username}</strong>
+                                    <strong>
+                                        {selectedPeer.displayName ??
+                                            selectedPeer.username}
+                                    </strong>
                                     {onlineIds.includes(selectedPeer.id) && (
                                         <span
                                             className="presence-dot"
@@ -3558,6 +3954,32 @@ function App() {
                                         />
                                     )}
                                 </span>
+                                {onlineIds.includes(selectedPeer.id) && (
+                                    <small className="chat-header-status">
+                                        в сети
+                                    </small>
+                                )}
+                            </div>
+
+                            <div className="chat-header-trailing">
+                                <div
+                                    className="avatar chat-header-avatar"
+                                    aria-hidden="true"
+                                >
+                                    {(selectedPeer.displayName ??
+                                        selectedPeer.username)[0].toUpperCase()}
+                                </div>
+                                <button
+                                    type="button"
+                                    className="chat-more-button"
+                                    aria-label="Действия с перепиской"
+                                    title="Действия с перепиской"
+                                    onClick={() =>
+                                        openChatDeletion(selectedPeer.id)
+                                    }
+                                >
+                                    ⋯
+                                </button>
                             </div>
                         </header>
 
@@ -3646,6 +4068,7 @@ function App() {
 
                                             if (
                                                 confirmedMessage &&
+                                                !confirmedMessage.deletedForAllAt &&
                                                 !('ontouchstart' in window)
                                             ) {
                                                 reactToMessage(
@@ -3680,6 +4103,7 @@ function App() {
                                         {confirmedMessage?.media ? (
                                             <MediaBubble
                                                 media={confirmedMessage.media}
+                                                galleryIds={galleryPhotoIds}
                                                 onReact={() =>
                                                     setReactionMenuMessageId(
                                                         confirmedMessage.id
@@ -3747,7 +4171,8 @@ function App() {
                                                 role="group"
                                                 aria-label="Выбрать реакцию"
                                             >
-                                                {REACTION_CHOICES.map(emoji => (
+                                                {!confirmedMessage.deletedForAllAt &&
+                                                    REACTION_CHOICES.map(emoji => (
                                                     <button
                                                         key={emoji}
                                                         type="button"
@@ -3762,6 +4187,19 @@ function App() {
                                                         {emoji}
                                                     </button>
                                                 ))}
+                                                <button
+                                                    type="button"
+                                                    className="reaction-delete"
+                                                    aria-label="Удалить сообщение"
+                                                    onClick={event => {
+                                                        event.stopPropagation();
+                                                        openMessageDeletion(
+                                                            confirmedMessage
+                                                        );
+                                                    }}
+                                                >
+                                                    Удалить
+                                                </button>
                                             </div>
                                         )}
 
@@ -3835,21 +4273,6 @@ function App() {
                                 </button>
                             )}
 
-                            {showJumpToBottom &&
-                                newMessageAtBottom?.peerId !==
-                                    selectedPeerId && (
-                                <button
-                                    type="button"
-                                    className="jump-to-bottom"
-                                    aria-label="К последним сообщениям"
-                                    title="К последним сообщениям"
-                                    onClick={() =>
-                                        scrollToChatBottom('smooth')
-                                    }
-                                >
-                                    ↓
-                                </button>
-                            )}
                         </div>
 
                         {error && (
@@ -3958,6 +4381,7 @@ function App() {
                         )}
 
                         <form
+                            ref={composerRef}
                             className={
                                 recordingVoice
                                     ? 'composer is-voice-recording'
@@ -4009,32 +4433,17 @@ function App() {
                                 }}
                             />
 
-                            <input
-                                ref={cameraInputRef}
-                                type="file"
-                                accept="image/*"
-                                capture="environment"
-                                style={{ display: 'none' }}
-                                onChange={event => {
-                                    const file =
-                                        event.currentTarget.files?.[0];
-                                    event.currentTarget.value = '';
-                                    void choosePhoto(file);
-                                }}
-                            />
-
-                            <div className="composer-attach" ref={mediaMenuRef}>
+                            <div className="composer-attach">
                                 <button
                                     type="button"
                                     className="composer-plus"
-                                    aria-label="Прикрепить"
-                                    aria-expanded={mediaMenuOpen}
+                                    aria-label="Прикрепить фото"
                                     disabled={
                                         uploadingMedia ||
                                         recordingVoice
                                     }
                                     onClick={() =>
-                                        setMediaMenuOpen(open => !open)
+                                        galleryInputRef.current?.click()
                                     }
                                 >
                                     <svg
@@ -4054,64 +4463,9 @@ function App() {
                                     </svg>
                                 </button>
 
-                                {mediaMenuOpen && (
-                                    <div
-                                        className="composer-menu"
-                                        role="group"
-                                        aria-label="Выбрать вложение"
-                                    >
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                setMediaMenuOpen(false);
-                                                cameraInputRef.current?.click();
-                                            }}
-                                        >
-                                            <svg
-                                                viewBox="0 0 24 24"
-                                                width="20"
-                                                height="20"
-                                                fill="none"
-                                                stroke="currentColor"
-                                                strokeWidth="1.8"
-                                                strokeLinecap="round"
-                                                strokeLinejoin="round"
-                                                aria-hidden="true"
-                                            >
-                                                <path d="M4 7h3l2-3h6l2 3h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z" />
-                                                <circle cx="12" cy="13" r="3.5" />
-                                            </svg>
-                                            <span>Камера</span>
-                                        </button>
-
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                setMediaMenuOpen(false);
-                                                galleryInputRef.current?.click();
-                                            }}
-                                        >
-                                            <svg
-                                                viewBox="0 0 24 24"
-                                                width="20"
-                                                height="20"
-                                                fill="none"
-                                                stroke="currentColor"
-                                                strokeWidth="1.8"
-                                                strokeLinecap="round"
-                                                strokeLinejoin="round"
-                                                aria-hidden="true"
-                                            >
-                                                <rect x="3" y="3" width="18" height="18" rx="3" />
-                                                <circle cx="8.5" cy="8.5" r="1.5" />
-                                                <path d="m3 17 5-5 4 4 3-3 6 5" />
-                                            </svg>
-                                            <span>Галерея</span>
-                                        </button>
-                                    </div>
-                                )}
                             </div>
 
+                            <div className="composer-field">
                             {recordingVoice && voiceStreamRef.current ? (
                                 <VoiceRecordingBar
                                     stream={voiceStreamRef.current}
@@ -4227,7 +4581,6 @@ function App() {
                                             return;
                                         }
 
-                                        setMediaMenuOpen(false);
                                         void startVoiceRecording();
                                     }}
                                 >
@@ -4248,7 +4601,24 @@ function App() {
                                     </svg>
                                 </button>
                             )}
+                            </div>
                         </form>
+
+                            {showJumpToBottom &&
+                                newMessageAtBottom?.peerId !==
+                                    selectedPeerId && (
+                                <button
+                                    type="button"
+                                    className="jump-to-bottom"
+                                    aria-label="К последним сообщениям"
+                                    title="К последним сообщениям"
+                                    onClick={() =>
+                                        scrollToChatBottom('smooth')
+                                    }
+                                >
+                                    ↓
+                                </button>
+                            )}
                     </>
                 ) : (
                     <div className="no-chat">
@@ -4264,6 +4634,27 @@ function App() {
                     text={draft.trim()}
                     onClose={() => setScheduledDialogOpen(false)}
                     onSchedule={handleScheduleMessage}
+                />
+            )}
+
+            {deletionTarget && (
+                <DeleteActionSheet
+                    kind={deletionTarget.kind}
+                    allowDeleteForAll={
+                        deletionTarget.kind === 'message' &&
+                        deletionTarget.isAuthor &&
+                        !deletionTarget.recalled
+                    }
+                    busy={deletionBusy}
+                    error={deletionError}
+                    onChoose={choice => {
+                        void performDeletion(choice);
+                    }}
+                    onClose={() => {
+                        if (deletionBusy) return;
+                        setDeletionTarget(null);
+                        setDeletionError('');
+                    }}
                 />
             )}
 

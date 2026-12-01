@@ -1,0 +1,179 @@
+/* CampLink: compact deletion bottom sheet */
+.delete-sheet-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 9998;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    background: rgba(0, 0, 0, .56);
+    -webkit-backdrop-filter: blur(7px);
+    backdrop-filter: blur(7px);
+}
+
+.delete-sheet {
+    box-sizing: border-box;
+    width: min(100%, 520px);
+    max-height: 85dvh;
+    overflow-y: auto;
+    padding: 10px 16px max(24px, env(safe-area-inset-bottom));
+    border: 1px solid rgba(255,255,255,.09);
+    border-radius: 24px 24px 0 0;
+    background: #22272d;
+    color: #f3f5f7;
+    box-shadow: 0 -12px 40px rgba(0,0,0,.25);
+    animation: delete-sheet-rise 220ms ease-out;
+}
+
+.delete-sheet-handle {
+    width: 36px;
+    height: 4px;
+    margin: 0 auto 17px;
+    border-radius: 6px;
+    background: #68717b;
+}
+
+.delete-sheet h2 {
+    margin: 0;
+    font-size: 19px;
+    line-height: 1.3;
+    font-weight: 700;
+}
+
+.delete-sheet > p:not(.delete-sheet-error) {
+    margin: 9px 0 17px;
+    color: #aab4be;
+    font-size: 13px;
+    line-height: 1.45;
+}
+
+.delete-sheet button {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    width: 100%;
+    min-height: 48px;
+    margin-top: 8px;
+    padding: 11px 15px;
+    border: 0;
+    border-radius: 14px;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 650;
+    text-align: left;
+}
+
+.delete-sheet button small {
+    margin-top: 4px;
+    opacity: .8;
+    font-size: 11px;
+    font-weight: 400;
+    line-height: 1.35;
+}
+
+.delete-sheet-option {
+    color: #f2f5f8;
+    background: #343c45;
+}
+
+.delete-sheet .delete-sheet-danger {
+    color: #ffb1b8;
+    background: #442b33;
+}
+
+.delete-sheet .delete-sheet-cancel {
+    align-items: center;
+    text-align: center;
+    color: #f0f3f7;
+    background: #343b43;
+}
+
+.delete-sheet button:disabled {
+    opacity: .55;
+}
+
+.delete-sheet-error {
+    color: #ffb0b9;
+    font-size: 12px;
+}
+
+@keyframes delete-sheet-rise {
+    from {
+        opacity: .5;
+        transform: translateY(28px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+:root[data-theme='light'] .delete-sheet {
+    background: #fff;
+    color: #1b242c;
+    border-color: #e2e7ec;
+}
+
+:root[data-theme='light']
+.delete-sheet > p:not(.delete-sheet-error) {
+    color: #64707b;
+}
+
+:root[data-theme='light'] .delete-sheet-option,
+:root[data-theme='light'] .delete-sheet-cancel {
+    color: #242d35;
+    background: #edf1f4;
+}
+
+:root[data-theme='light'] .delete-sheet-danger {
+    color: #b52e41;
+    background: #fff0f2;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .delete-sheet {
+        animation: none;
+    }
+}
+
+
+/* CampLink: message deletion UI */
+.chat-header .chat-more-button {
+    flex: 0 0 40px;
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    margin-left: auto;
+    padding: 0;
+    border: 0;
+    border-radius: 12px;
+    background: transparent;
+    color: inherit;
+    font-size: 27px;
+    line-height: 1;
+}
+
+.chat-header .chat-more-button:active {
+    background: rgba(140, 150, 160, .17);
+}
+
+.reaction-picker .reaction-delete {
+    width: auto;
+    min-width: 68px;
+    height: 38px;
+    padding: 0 11px;
+    border-radius: 18px;
+    background: rgba(255, 108, 121, .14);
+    color: #ffb7bf;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1;
+}
+
+:root[data-theme='light']
+.reaction-picker .reaction-delete {
+    background: #fff0f2;
+    color: #b83445;
+}

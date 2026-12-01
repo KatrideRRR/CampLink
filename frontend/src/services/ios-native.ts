@@ -2,6 +2,7 @@ import { Capacitor } from '@capacitor/core';
 import { App as NativeApp } from '@capacitor/app';
 import { Keyboard } from '@capacitor/keyboard';
 import { Network } from '@capacitor/network';
+import { resolveChatViewportHeight } from './viewport-geometry';
 
 type Listener = {
     remove: () => Promise<void>;
@@ -9,8 +10,26 @@ type Listener = {
 
 let nativeKeyboardHeight = 0;
 let expandedHeight = 0;
+let keyboardSettled = false;
 
 function updateViewport() {
+    // Keyboard.resize = 'none': iOS keeps WebView at full height.
+    // Chat height is adjusted using the keyboard offset.
+    if (
+        Capacitor.isNativePlatform() &&
+        Capacitor.getPlatform() === 'ios'
+    ) {
+        document.documentElement.style.setProperty(
+            '--camplink-viewport-height',
+            'calc(100dvh - var(--camplink-keyboard-offset, 0px))'
+        );
+        document.documentElement.style.setProperty(
+            '--camplink-viewport-top',
+            '0px'
+        );
+        return;
+    }
+
     const viewport = window.visualViewport;
 
     const visibleHeight =
@@ -23,14 +42,12 @@ function updateViewport() {
         );
     }
 
-    const fallbackHeight = Math.max(
-        200,
-        expandedHeight - nativeKeyboardHeight
-    );
-
-    const height = nativeKeyboardHeight > 0
-        ? Math.min(visibleHeight, fallbackHeight)
-        : visibleHeight;
+    const height = resolveChatViewportHeight({
+        visibleHeight,
+        expandedHeight,
+        nativeKeyboardHeight,
+        keyboardSettled,
+    });
 
     document.documentElement.style.setProperty(
         '--camplink-viewport-height',
@@ -43,11 +60,21 @@ function updateViewport() {
     );
 }
 
-function updateKeyboardHeight(height: number) {
+function updateKeyboardHeight(
+    height: number,
+    settled = false
+) {
     nativeKeyboardHeight =
         Number.isFinite(height) && height > 0
             ? height
             : 0;
+
+    keyboardSettled = settled && nativeKeyboardHeight > 0;
+
+    document.documentElement.style.setProperty(
+        '--camplink-keyboard-offset',
+        `${Math.round(nativeKeyboardHeight)}px`
+    );
 
     updateViewport();
 
@@ -145,7 +172,8 @@ export function observeIosLifecycle(
             'keyboardDidShow',
             info => {
                 updateKeyboardHeight(
-                    info.keyboardHeight
+                    info.keyboardHeight,
+                    true
                 );
                 onKeyboardSettled();
             }
@@ -155,7 +183,11 @@ export function observeIosLifecycle(
     register(
         Keyboard.addListener(
             'keyboardWillHide',
-            onKeyboardWillChange
+            () => {
+                onKeyboardWillChange();
+                keyboardSettled = false;
+                updateKeyboardHeight(0);
+            }
         )
     );
 

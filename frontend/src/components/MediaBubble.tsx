@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { apiFetch } from '../services/native-auth';
 import { VoiceMessagePlayer } from './VoiceMessagePlayer';
+import { PhotoGallery } from './PhotoGallery';
 import type {
     MessageMedia,
 } from '../services/media-types';
@@ -8,11 +9,13 @@ import type {
 type Props = {
     media: MessageMedia;
     onReact?: () => void;
+    galleryIds?: string[];
 };
 
 export function MediaBubble({
     media,
     onReact,
+    galleryIds = [],
 }: Props) {
     const [url, setUrl] = useState<string | null>(null);
     const [error, setError] = useState(false);
@@ -131,42 +134,16 @@ export function MediaBubble({
             </button>
 
             {expanded && (
-                <div
-                    className="media-lightbox"
-                    role="dialog"
-                    aria-modal="true"
-                    aria-label="Просмотр фотографии"
-                    onClick={e => {
-                        e.stopPropagation();
-                        setExpanded(false);
-                    }}
-                    onTouchStart={e => e.stopPropagation()}
-                    onTouchEnd={e => e.stopPropagation()}
-                >
-                    <button
-                        type="button"
-                        className="media-lightbox-close"
-                        aria-label="Закрыть фотографию"
-                        onClick={event => {
-                            event.stopPropagation();
-                            setExpanded(false);
-                        }}
-                    >
-                        <svg
-                            width="22"
-                            height="22"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            aria-hidden="true"
-                        >
-                            <path d="M18 6 6 18M6 6l12 12" />
-                        </svg>
-                    </button>
-                    <img src={url} alt="Фотография" />
-                </div>
+                <PhotoGallery
+                    imageIds={
+                        galleryIds.length > 0
+                            ? galleryIds
+                            : [media.id]
+                    }
+                    initialId={media.id}
+                    initialUrl={url}
+                    onClose={() => setExpanded(false)}
+                />
             )}
         </>
     );

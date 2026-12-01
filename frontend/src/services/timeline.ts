@@ -4,6 +4,7 @@ import type { QueuedMessage } from './outbox';
 
 export type ConfirmedMessage = {
     media?: MessageMedia;
+    deletedForAllAt?: string | null;
 
     id: number;
     senderId: number;

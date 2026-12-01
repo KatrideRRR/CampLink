@@ -198,6 +198,21 @@ export function createStore(databasePath = DEFAULT_DB_PATH) {
     `);
 
 
+
+    // Password recovery: temporary salted hashes only.
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS password_reset_codes (
+            user_id INTEGER PRIMARY KEY,
+            code_salt TEXT NOT NULL,
+            code_hash TEXT NOT NULL,
+            expires_at INTEGER NOT NULL,
+            sent_at INTEGER NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            FOREIGN KEY (user_id)
+                REFERENCES users(id) ON DELETE CASCADE
+        );
+    `);
+
     // Build 4: durable scheduled text messages.
     db.exec(`
         CREATE TABLE IF NOT EXISTS scheduled_messages (
@@ -225,9 +240,49 @@ export function createStore(databasePath = DEFAULT_DB_PATH) {
             ON scheduled_messages(sender_id, recipient_id, status);
     `);
 
+
+    // Per-user visibility, without destructive message deletion.
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS message_hidden_for_user (
+            user_id INTEGER NOT NULL
+                REFERENCES users(id) ON DELETE CASCADE,
+            message_id INTEGER NOT NULL
+                REFERENCES messages(id) ON DELETE CASCADE,
+            hidden_at TEXT NOT NULL,
+            PRIMARY KEY (user_id, message_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS chat_hidden_for_user (
+            user_id INTEGER NOT NULL
+                REFERENCES users(id) ON DELETE CASCADE,
+            peer_id INTEGER NOT NULL
+                REFERENCES users(id) ON DELETE CASCADE,
+            hidden_through_message_id INTEGER NOT NULL
+                DEFAULT 0,
+            hidden_at TEXT NOT NULL,
+            PRIMARY KEY (user_id, peer_id)
+        );
+    `);
+
     const messageColumns = db.pragma(
         'table_info(messages)'
     );
+
+    if (!messageColumns.some(
+        column => column.name === 'deleted_for_all_at'
+    )) {
+        db.exec(
+            'ALTER TABLE messages ADD COLUMN deleted_for_all_at TEXT'
+        );
+    }
+
+    if (!messageColumns.some(
+        column => column.name === 'deleted_original_hash'
+    )) {
+        db.exec(
+            'ALTER TABLE messages ADD COLUMN deleted_original_hash TEXT'
+        );
+    }
 
     const hasClientCreatedAt = messageColumns.some(
         (column) => column.name === 'client_created_at'
@@ -286,6 +341,7 @@ export function createStore(databasePath = DEFAULT_DB_PATH) {
             recipient_id AS recipientId,
             client_message_id AS clientMessageId,
             text,
+            deleted_for_all_at AS deletedForAllAt,
             COALESCE(
                     client_created_at,
                     created_at
@@ -327,12 +383,16 @@ export function createStore(databasePath = DEFAULT_DB_PATH) {
 
     function decorateMessage(row) {
         if (!row) return null;
-        const media = selectMedia.get(row.id);
+        const media = row.deletedForAllAt
+            ? null
+            : selectMedia.get(row.id);
 
         return {
             ...row,
             ...(media ? { media } : {}),
-            reactions: listReactions.all(row.id),
+            reactions: row.deletedForAllAt
+                ? []
+                : listReactions.all(row.id),
         };
     }
 
@@ -555,6 +615,245 @@ export function createStore(databasePath = DEFAULT_DB_PATH) {
             }
 
             return publicUser(row);
+        },
+
+
+        startPasswordReset(phone, code, now = Date.now()) {
+            const normalized = normalizePhone(phone);
+
+            if (
+                !normalized ||
+                typeof code !== 'string' ||
+                !/^\d{8}$/.test(code)
+            ) {
+                return null;
+            }
+
+            const user = db.prepare(`
+                SELECT id FROM users WHERE phone = ?
+            `).get(normalized);
+
+            if (!user) return null;
+
+            const previous = db.prepare(`
+                SELECT sent_at AS sentAt
+                FROM password_reset_codes
+                WHERE user_id = ?
+            `).get(user.id);
+
+            if (
+                previous &&
+                now - previous.sentAt < 60000
+            ) {
+                return null;
+            }
+
+            const salt = randomBytes(16).toString('hex');
+            const hash = scryptSync(code, salt, 64)
+                .toString('hex');
+
+            db.prepare(`
+                INSERT INTO password_reset_codes (
+                    user_id, code_salt, code_hash,
+                    expires_at, sent_at, attempts
+                ) VALUES (?, ?, ?, ?, ?, 0)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    code_salt = excluded.code_salt,
+                    code_hash = excluded.code_hash,
+                    expires_at = excluded.expires_at,
+                    sent_at = excluded.sent_at,
+                    attempts = 0
+            `).run(
+                user.id, salt, hash,
+                now + 600000, now
+            );
+
+            return {
+                userId: user.id,
+                phone: normalized,
+            };
+        },
+
+
+        startEmailPasswordReset(email, code, now = Date.now()) {
+            const normalized = typeof email === 'string'
+                ? email.trim().toLowerCase()
+                : '';
+
+            if (
+                normalized.length > 254 ||
+                !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)
+            ) {
+                return null;
+            }
+
+            const user = db.prepare(`
+                SELECT phone FROM users
+                WHERE email = ?
+                LIMIT 1
+            `).get(normalized);
+
+            if (!user?.phone) return null;
+
+            // Both channels share the same single-use challenge.
+            const result = this.startPasswordReset(
+                user.phone, code, now
+            );
+
+            return result
+                ? { userId: result.userId, email: normalized }
+                : null;
+        },
+
+        cancelPasswordReset(userId, code) {
+            const row = db.prepare(`
+                SELECT code_salt AS salt, code_hash AS hash
+                FROM password_reset_codes
+                WHERE user_id = ?
+            `).get(userId);
+
+            if (!row) return;
+
+            const hash = scryptSync(
+                code, row.salt, 64
+            ).toString('hex');
+
+            if (hash === row.hash) {
+                db.prepare(`
+                    DELETE FROM password_reset_codes
+                    WHERE user_id = ?
+                `).run(userId);
+            }
+        },
+
+        confirmPasswordReset(
+            phone, code, password, now = Date.now()
+        ) {
+            const normalized = normalizePhone(phone);
+
+            if (
+                !normalized ||
+                typeof code !== 'string' ||
+                !/^\d{8}$/.test(code) ||
+                typeof password !== 'string' ||
+                password.length < 12 ||
+                password.length > 128
+            ) {
+                return null;
+            }
+
+            const row = db.prepare(`
+                SELECT
+                    u.id AS userId,
+                    r.code_salt AS salt,
+                    r.code_hash AS hash,
+                    r.expires_at AS expiresAt,
+                    r.attempts AS attempts
+                FROM users u
+                JOIN password_reset_codes r
+                    ON r.user_id = u.id
+                WHERE u.phone = ?
+            `).get(normalized);
+
+            if (!row) return null;
+
+            if (
+                row.expiresAt <= now ||
+                row.attempts >= 5
+            ) {
+                db.prepare(`
+                    DELETE FROM password_reset_codes
+                    WHERE user_id = ?
+                `).run(row.userId);
+                return null;
+            }
+
+            const calculated = scryptSync(
+                code, row.salt, 64
+            );
+
+            const expected = Buffer.from(
+                row.hash, 'hex'
+            );
+
+            if (
+                expected.length !== calculated.length ||
+                !timingSafeEqual(calculated, expected)
+            ) {
+                db.prepare(`
+                    UPDATE password_reset_codes
+                    SET attempts = attempts + 1
+                    WHERE user_id = ?
+                `).run(row.userId);
+                return null;
+            }
+
+            const salt = randomBytes(16).toString('hex');
+            const hash = scryptSync(
+                password, salt, 64
+            ).toString('hex');
+
+            const update = db.transaction(() => {
+                db.prepare(`
+                    UPDATE users
+                    SET password_salt = ?,
+                        password_hash = ?
+                    WHERE id = ?
+                `).run(salt, hash, row.userId);
+
+                db.prepare(`
+                    DELETE FROM password_reset_codes
+                    WHERE user_id = ?
+                `).run(row.userId);
+
+                // Revoke every old login and passkey.
+                db.prepare(`
+                    DELETE FROM sessions
+                    WHERE user_id = ?
+                `).run(row.userId);
+
+                db.prepare(`
+                    DELETE FROM passkey_credentials
+                    WHERE user_id = ?
+                `).run(row.userId);
+
+                db.prepare(`
+                    DELETE FROM passkey_challenges
+                    WHERE user_id = ?
+                `).run(row.userId);
+            });
+
+            update.immediate();
+
+            return { userId: row.userId };
+        },
+
+
+        confirmEmailPasswordReset(
+            email, code, password, now = Date.now()
+        ) {
+            const normalized = typeof email === 'string'
+                ? email.trim().toLowerCase()
+                : '';
+
+            if (
+                normalized.length > 254 ||
+                !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)
+            ) {
+                return null;
+            }
+
+            const user = db.prepare(`
+                SELECT phone FROM users
+                WHERE email = ?
+                LIMIT 1
+            `).get(normalized);
+
+            if (!user?.phone) return null;
+
+            return this.confirmPasswordReset(
+                user.phone, code, password, now
+            );
         },
 
         listPasskeys(userId) {
@@ -785,6 +1084,18 @@ export function createStore(databasePath = DEFAULT_DB_PATH) {
                   AND m.id > COALESCE(
                       r.last_read_message_id, 0
                   )
+                  AND m.id > COALESCE((
+                      SELECT c.hidden_through_message_id
+                      FROM chat_hidden_for_user c
+                      WHERE c.user_id = m.recipient_id
+                        AND c.peer_id = m.sender_id
+                  ), 0)
+                  AND NOT EXISTS (
+                      SELECT 1 FROM message_hidden_for_user h
+                      WHERE h.user_id = m.recipient_id
+                        AND h.message_id = m.id
+                  )
+                  AND m.deleted_for_all_at IS NULL
                 GROUP BY m.sender_id
             `).all(userId);
         },
@@ -831,7 +1142,7 @@ export function createStore(databasePath = DEFAULT_DB_PATH) {
         },
 
         listChats(userId) {
-            return db.prepare(`
+            const listed = db.prepare(`
                 SELECT
                     u.id,
                     u.username,
@@ -875,6 +1186,59 @@ export function createStore(databasePath = DEFAULT_DB_PATH) {
                 userId, userId, userId,
                 userId, userId, userId
             );
+
+            const latestVisible = db.prepare(`
+                SELECT MAX(m.id) AS lastMessageId
+                FROM messages m
+                WHERE (
+                    (m.sender_id = ? AND m.recipient_id = ?)
+                    OR
+                    (m.sender_id = ? AND m.recipient_id = ?)
+                )
+                AND m.id > COALESCE((
+                    SELECT c.hidden_through_message_id
+                    FROM chat_hidden_for_user c
+                    WHERE c.user_id = ? AND c.peer_id = ?
+                ), 0)
+                AND NOT EXISTS (
+                    SELECT 1 FROM message_hidden_for_user h
+                    WHERE h.user_id = ?
+                      AND h.message_id = m.id
+                )
+            `);
+
+            const hiddenChat = db.prepare(`
+                SELECT 1 FROM chat_hidden_for_user
+                WHERE user_id = ? AND peer_id = ?
+            `);
+
+            return listed
+                .map(peer => {
+                    const last = latestVisible.get(
+                        userId, peer.id,
+                        peer.id, userId,
+                        userId, peer.id,
+                        userId
+                    ).lastMessageId;
+
+                    if (
+                        last === null &&
+                        hiddenChat.get(userId, peer.id)
+                    ) {
+                        return null;
+                    }
+
+                    return {
+                        ...peer,
+                        lastMessageId: last,
+                    };
+                })
+                .filter(Boolean)
+                .sort((a, b) =>
+                    (b.lastMessageId ?? 0) -
+                        (a.lastMessageId ?? 0) ||
+                    a.username.localeCompare(b.username)
+                );
         },
 
         listUsers(excludeId) {
@@ -1108,6 +1472,8 @@ export function createStore(databasePath = DEFAULT_DB_PATH) {
 
             const row = db.prepare(`
     SELECT id, recipient_id, text,
+           deleted_for_all_at AS deletedForAllAt,
+           deleted_original_hash AS deletedOriginalHash,
            reply_to_message_id AS replyToMessageId
     FROM messages
     WHERE sender_id = ?
@@ -1117,7 +1483,14 @@ export function createStore(databasePath = DEFAULT_DB_PATH) {
             if (
                 !row ||
                 row.recipient_id !== recipientId ||
-                row.text !== text ||
+                (
+                    row.deletedForAllAt
+                        ? row.deletedOriginalHash !==
+                          createHash('sha256')
+                              .update(text)
+                              .digest('hex')
+                        : row.text !== text
+                ) ||
                 row.replyToMessageId !== replyToMessageId
             ) {
                 throw new Error('Message ID conflict');
@@ -1217,7 +1590,26 @@ export function createStore(databasePath = DEFAULT_DB_PATH) {
                       m.sender_id = ?
                       OR m.recipient_id = ?
                   )
-            `).get(mediaId, userId, userId) ?? null;
+                  AND NOT EXISTS (
+                      SELECT 1 FROM message_hidden_for_user h
+                      WHERE h.user_id = ?
+                        AND h.message_id = m.id
+                  )
+                  AND m.id > COALESCE((
+                      SELECT c.hidden_through_message_id
+                      FROM chat_hidden_for_user c
+                      WHERE c.user_id = ?
+                        AND c.peer_id = CASE
+                            WHEN m.sender_id = ?
+                                THEN m.recipient_id
+                            ELSE m.sender_id
+                        END
+                  ), 0)
+                  AND m.deleted_for_all_at IS NULL
+            `).get(
+                mediaId, userId, userId,
+                userId, userId, userId
+            ) ?? null;
         },
 
         toggleReaction(userId, messageId, emoji) {
@@ -1231,13 +1623,15 @@ export function createStore(databasePath = DEFAULT_DB_PATH) {
 
             const message = db.prepare(`
                 SELECT sender_id AS senderId,
-                       recipient_id AS recipientId
+                       recipient_id AS recipientId,
+                       deleted_for_all_at AS deletedForAllAt
                 FROM messages
                 WHERE id = ?
             `).get(messageId);
 
             if (
                 !message ||
+                message.deletedForAllAt ||
                 (
                     message.senderId !== userId &&
                     message.recipientId !== userId
@@ -1335,6 +1729,252 @@ export function createStore(databasePath = DEFAULT_DB_PATH) {
             };
         },
 
+
+        hideMessageForUser(userId, messageId) {
+            if (
+                !Number.isSafeInteger(userId) ||
+                !Number.isSafeInteger(messageId) ||
+                userId <= 0 ||
+                messageId <= 0
+            ) {
+                return null;
+            }
+
+            const message = db.prepare(`
+                SELECT sender_id AS senderId,
+                       recipient_id AS recipientId
+                FROM messages
+                WHERE id = ?
+            `).get(messageId);
+
+            if (
+                !message ||
+                (
+                    message.senderId !== userId &&
+                    message.recipientId !== userId
+                )
+            ) {
+                return null;
+            }
+
+            db.prepare(`
+                INSERT OR IGNORE INTO message_hidden_for_user (
+                    user_id, message_id, hidden_at
+                ) VALUES (?, ?, ?)
+            `).run(
+                userId,
+                messageId,
+                new Date().toISOString()
+            );
+
+            return {
+                messageId,
+                senderId: message.senderId,
+                recipientId: message.recipientId,
+            };
+        },
+
+        hideChatForUser(userId, peerId) {
+            if (
+                !Number.isSafeInteger(userId) ||
+                !Number.isSafeInteger(peerId) ||
+                userId <= 0 ||
+                peerId <= 0 ||
+                userId === peerId ||
+                !this.getUserById(peerId)
+            ) {
+                return null;
+            }
+
+            const knownContact = db.prepare(`
+                SELECT 1 FROM user_contacts
+                WHERE owner_id = ? AND peer_id = ?
+            `).get(userId, peerId);
+
+            const lastMessage = db.prepare(`
+                SELECT MAX(id) AS lastId
+                FROM messages
+                WHERE
+                    (sender_id = ? AND recipient_id = ?)
+                    OR
+                    (sender_id = ? AND recipient_id = ?)
+            `).get(
+                userId, peerId,
+                peerId, userId
+            );
+
+            const alreadyHidden = db.prepare(`
+                SELECT hidden_through_message_id AS lastId
+                FROM chat_hidden_for_user
+                WHERE user_id = ? AND peer_id = ?
+            `).get(userId, peerId);
+
+            if (
+                !knownContact &&
+                lastMessage.lastId === null &&
+                !alreadyHidden
+            ) {
+                return null;
+            }
+
+            const hiddenThroughMessageId = Math.max(
+                lastMessage.lastId ?? 0,
+                alreadyHidden?.lastId ?? 0
+            );
+
+            db.prepare(`
+                INSERT INTO chat_hidden_for_user (
+                    user_id, peer_id,
+                    hidden_through_message_id, hidden_at
+                ) VALUES (?, ?, ?, ?)
+                ON CONFLICT(user_id, peer_id)
+                DO UPDATE SET
+                    hidden_through_message_id =
+                        excluded.hidden_through_message_id,
+                    hidden_at = excluded.hidden_at
+            `).run(
+                userId,
+                peerId,
+                hiddenThroughMessageId,
+                new Date().toISOString()
+            );
+
+            return {
+                peerId,
+                hiddenThroughMessageId,
+            };
+        },
+
+
+        recallMessageForAll(senderId, messageId) {
+            if (
+                !Number.isSafeInteger(senderId) ||
+                !Number.isSafeInteger(messageId) ||
+                senderId <= 0 ||
+                messageId <= 0
+            ) {
+                return null;
+            }
+
+            return db.transaction(() => {
+                const message = db.prepare(`
+                    SELECT
+                        sender_id AS senderId,
+                        recipient_id AS recipientId,
+                        text,
+                        deleted_for_all_at AS deletedForAllAt
+                    FROM messages
+                    WHERE id = ?
+                `).get(messageId);
+
+                // Only the original sender may recall it.
+                if (!message || message.senderId !== senderId) {
+                    return null;
+                }
+
+                if (message.deletedForAllAt) {
+                    return {
+                        messageId,
+                        senderId,
+                        recipientId: message.recipientId,
+                        deletedForAllAt: message.deletedForAllAt,
+                        changed: false,
+                        mediaFileName: null,
+                    };
+                }
+
+                const media = db.prepare(`
+                    SELECT file_name AS fileName
+                    FROM media_attachments
+                    WHERE message_id = ?
+                `).get(messageId);
+
+                const deletedForAllAt = new Date().toISOString();
+                const originalHash = createHash('sha256')
+                    .update(message.text)
+                    .digest('hex');
+
+                const result = db.prepare(`
+                    UPDATE messages
+                    SET text = 'Сообщение удалено',
+                        deleted_for_all_at = ?,
+                        deleted_original_hash = ?
+                    WHERE id = ?
+                      AND sender_id = ?
+                      AND deleted_for_all_at IS NULL
+                `).run(
+                    deletedForAllAt,
+                    originalHash,
+                    messageId,
+                    senderId
+                );
+
+                if (result.changes !== 1) {
+                    throw new Error('Message recall conflict');
+                }
+
+                db.prepare(`
+                    DELETE FROM message_reactions
+                    WHERE message_id = ?
+                `).run(messageId);
+
+                return {
+                    messageId,
+                    senderId,
+                    recipientId: message.recipientId,
+                    deletedForAllAt,
+                    changed: true,
+                    mediaFileName: media?.fileName ?? null,
+                };
+            })();
+        },
+
+        getConversationVisibility(userId, peerId) {
+            if (
+                !Number.isSafeInteger(userId) ||
+                !Number.isSafeInteger(peerId) ||
+                userId <= 0 ||
+                peerId <= 0 ||
+                userId === peerId
+            ) {
+                return {
+                    hiddenThroughMessageId: 0,
+                    hiddenMessageIds: [],
+                };
+            }
+
+            const cleared = db.prepare(`
+                SELECT hidden_through_message_id AS lastId
+                FROM chat_hidden_for_user
+                WHERE user_id = ? AND peer_id = ?
+            `).get(userId, peerId);
+
+            const hidden = db.prepare(`
+                SELECT h.message_id AS id
+                FROM message_hidden_for_user h
+                JOIN messages m
+                  ON m.id = h.message_id
+                WHERE h.user_id = ?
+                  AND (
+                    (m.sender_id = ? AND m.recipient_id = ?)
+                    OR
+                    (m.sender_id = ? AND m.recipient_id = ?)
+                  )
+                ORDER BY h.message_id
+            `).all(
+                userId,
+                userId, peerId,
+                peerId, userId
+            );
+
+            return {
+                hiddenThroughMessageId:
+                    cleared?.lastId ?? 0,
+                hiddenMessageIds:
+                    hidden.map(item => item.id),
+            };
+        },
+
         getConversation(userId, peerId) {
             const rows = db.prepare(`
                 SELECT
@@ -1343,6 +1983,7 @@ export function createStore(databasePath = DEFAULT_DB_PATH) {
                     recipient_id AS recipientId,
                     client_message_id AS clientMessageId,
                     text,
+                    deleted_for_all_at AS deletedForAllAt,
                     COALESCE(
                             client_created_at,
                             created_at
@@ -1366,15 +2007,30 @@ export function createStore(databasePath = DEFAULT_DB_PATH) {
                         WHERE original.id = messages.reply_to_message_id
                     ) AS replyToSenderId
                 FROM messages
-                WHERE
+                WHERE (
                     (sender_id = ? AND recipient_id = ?)
-                   OR
+                    OR
                     (sender_id = ? AND recipient_id = ?)
+                )
+                AND messages.id > COALESCE((
+                    SELECT c.hidden_through_message_id
+                    FROM chat_hidden_for_user c
+                    WHERE c.user_id = ?
+                      AND c.peer_id = ?
+                ), 0)
+                AND NOT EXISTS (
+                    SELECT 1 FROM message_hidden_for_user h
+                    WHERE h.user_id = ?
+                      AND h.message_id = messages.id
+                )
                 ORDER BY
                     COALESCE(client_created_at, created_at) DESC,
                     id DESC
                     LIMIT 100
-            `).all(userId, peerId, peerId, userId);
+            `).all(
+                userId, peerId, peerId, userId,
+                userId, peerId, userId
+            );
 
             return rows.reverse().map(decorateMessage);
         },

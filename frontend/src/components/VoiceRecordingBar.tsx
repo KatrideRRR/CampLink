@@ -42,6 +42,7 @@ export function VoiceRecordingBar({
         let spectrum = new Uint8Array(0);
         let frame = 0;
         let lastDraw = 0;
+        const smoothBars = new Array<number>(28).fill(0);
 
         try {
             audioContext = new AudioContext();
@@ -64,7 +65,7 @@ export function VoiceRecordingBar({
         function draw(now: number) {
             if (!canvas || !context) return;
 
-            if (now - lastDraw >= 50) {
+            if (now - lastDraw >= 33) {
                 lastDraw = now;
 
                 if (analyser && audioContext?.state === 'running') {
@@ -108,18 +109,35 @@ export function VoiceRecordingBar({
                 context.fillStyle = '#e8ff72';
 
                 bars.forEach((level, index) => {
+                    const previous = smoothBars[index];
+                    const speed = level > previous ? 0.43 : 0.19;
+
+                    const smoothed =
+                        previous + (level - previous) * speed;
+
+                    smoothBars[index] = smoothed;
+
                     const barHeight =
-                        4 + level * (height - 6);
+                        3 + smoothed * (height - 4);
 
                     const x = index * (barWidth + gap);
                     const y = (height - barHeight) / 2;
 
-                    context.fillRect(
-                        x,
-                        y,
-                        barWidth,
-                        barHeight
-                    );
+                    if (typeof context.roundRect === 'function') {
+                        context.beginPath();
+                        context.roundRect(
+                            x,
+                            y,
+                            barWidth,
+                            barHeight,
+                            Math.min(barWidth / 2, barHeight / 2)
+                        );
+                        context.fill();
+                    } else {
+                        context.fillRect(
+                            x, y, barWidth, barHeight
+                        );
+                    }
                 });
             }
 

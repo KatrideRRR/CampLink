@@ -1,6 +1,7 @@
 import {
     createHash,
     randomUUID,
+    randomInt,
     timingSafeEqual,
 } from 'node:crypto';
 import express from 'express';
@@ -10,7 +11,16 @@ import {
 } from './login-identifier.js';
 import {
     validateRegistration,
+    normalizePhone,
 } from './registration.js';
+import {
+    hasSmsGatewayConfiguration,
+    sendPasswordResetSms,
+} from './password-reset-sms.js';
+import {
+    hasPasswordResetEmailConfiguration,
+    sendPasswordResetEmail,
+} from './password-reset-email.js';
 import {
     mkdirSync,
     writeFileSync,
@@ -126,7 +136,7 @@ export function createAppServer(options = {}) {
         res.set({
             'Access-Control-Allow-Origin': origin,
             'Access-Control-Allow-Methods':
-                'GET, POST, OPTIONS',
+                'GET, POST, DELETE, OPTIONS',
             'Access-Control-Allow-Headers':
                 'Content-Type, Authorization',
         });
@@ -588,6 +598,222 @@ export function createAppServer(options = {}) {
 
         res.json({ user });
     });
+
+
+    // Public password recovery, with generic responses.
+    const resetAttempts = new Map();
+
+    function rateLimitPasswordReset(req, res, next) {
+        const key = req.ip ?? 'unknown';
+        const now = Date.now();
+        const previous = resetAttempts.get(key);
+
+        const current =
+            !previous || now - previous.started >= 900000
+                ? { count: 0, started: now }
+                : previous;
+
+        current.count++;
+        resetAttempts.set(key, current);
+
+        if (current.count > 20) {
+            return res.status(429).json({
+                error: 'Too many recovery attempts',
+            });
+        }
+
+        next();
+    }
+
+    app.post(
+        '/api/auth/password-reset/start',
+        rateLimitPasswordReset,
+        async (req, res) => {
+            res.set('Cache-Control', 'no-store');
+
+            const phone = normalizePhone(req.body?.phone);
+
+            if (!phone) {
+                return res.status(400).json({
+                    error: 'Invalid phone',
+                });
+            }
+
+            const gateway =
+                options.sendPasswordResetSms ??
+                sendPasswordResetSms;
+
+            if (
+                typeof options.sendPasswordResetSms !==
+                    'function' &&
+                !hasSmsGatewayConfiguration()
+            ) {
+                return res.status(503).json({
+                    error: 'SMS delivery not configured',
+                });
+            }
+
+            const code = String(
+                randomInt(0, 100000000)
+            ).padStart(8, '0');
+
+            const request = store.startPasswordReset(
+                phone, code
+            );
+
+            if (request) {
+                try {
+                    await gateway({
+                        phone: request.phone,
+                        code,
+                    });
+                } catch {
+                    store.cancelPasswordReset(
+                        request.userId, code
+                    );
+
+                    return res.status(503).json({
+                        error: 'SMS delivery unavailable',
+                    });
+                }
+            }
+
+            // Never disclose whether an account exists.
+            return res.json({ ok: true });
+        }
+    );
+
+    app.post(
+        '/api/auth/password-reset/confirm',
+        rateLimitPasswordReset,
+        (req, res) => {
+            res.set('Cache-Control', 'no-store');
+
+            const result = store.confirmPasswordReset(
+                req.body?.phone,
+                req.body?.code,
+                req.body?.newPassword
+            );
+
+            if (!result) {
+                return res.status(400).json({
+                    error: 'Invalid or expired reset code',
+                });
+            }
+
+            // Existing live sockets must not retain access.
+            for (const socket of io.sockets.sockets.values()) {
+                if (
+                    socket.data.user?.id === result.userId
+                ) {
+                    socket.disconnect(true);
+                }
+            }
+
+            res.clearCookie(
+                COOKIE_NAME, cookieOptions
+            );
+
+            return res.json({ ok: true });
+        }
+    );
+
+
+    app.post(
+        '/api/auth/password-reset/email/start',
+        rateLimitPasswordReset,
+        async (req, res) => {
+            res.set('Cache-Control', 'no-store');
+
+            const email =
+                typeof req.body?.email === 'string'
+                    ? req.body.email.trim().toLowerCase()
+                    : '';
+
+            if (
+                email.length > 254 ||
+                !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+            ) {
+                return res.status(400).json({
+                    error: 'Invalid email',
+                });
+            }
+
+            if (
+                typeof options.sendPasswordResetEmail !==
+                    'function' &&
+                !hasPasswordResetEmailConfiguration()
+            ) {
+                return res.status(503).json({
+                    error: 'Email delivery not configured',
+                });
+            }
+
+            const code = String(
+                randomInt(0, 100000000)
+            ).padStart(8, '0');
+
+            const request = store.startEmailPasswordReset(
+                email, code
+            );
+
+            if (request) {
+                try {
+                    const sender =
+                        options.sendPasswordResetEmail ??
+                        sendPasswordResetEmail;
+
+                    await sender({
+                        email: request.email,
+                        code,
+                    });
+                } catch {
+                    store.cancelPasswordReset(
+                        request.userId, code
+                    );
+
+                    return res.status(503).json({
+                        error: 'Email delivery unavailable',
+                    });
+                }
+            }
+
+            // Do not reveal whether the email is registered.
+            return res.json({ ok: true });
+        }
+    );
+
+    app.post(
+        '/api/auth/password-reset/email/confirm',
+        rateLimitPasswordReset,
+        (req, res) => {
+            res.set('Cache-Control', 'no-store');
+
+            const result = store.confirmEmailPasswordReset(
+                req.body?.email,
+                req.body?.code,
+                req.body?.newPassword
+            );
+
+            if (!result) {
+                return res.status(400).json({
+                    error: 'Invalid or expired reset code',
+                });
+            }
+
+            for (const socket of io.sockets.sockets.values()) {
+                if (
+                    socket.data.user?.id === result.userId
+                ) {
+                    socket.disconnect(true);
+                }
+            }
+
+            res.clearCookie(COOKIE_NAME, cookieOptions);
+
+            return res.json({ ok: true });
+        }
+    );
 
     app.get('/api/auth/me', requireAuth, (req, res) => {
         res.json({ user: req.user });
@@ -1232,6 +1458,178 @@ export function createAppServer(options = {}) {
         });
     });
 
+
+    // Delete a message for the authenticated viewer only.
+    app.delete(
+        '/api/messages/:id',
+        requireAuth,
+        validateScheduledOrigin,
+        (req, res) => {
+            const messageId = Number(req.params.id);
+
+            if (
+                !Number.isSafeInteger(messageId) ||
+                messageId <= 0
+            ) {
+                return res.status(400).json({
+                    error: 'Invalid message ID',
+                });
+            }
+
+            const result = store.hideMessageForUser(
+                req.user.id, messageId
+            );
+
+            if (!result) {
+                return res.status(404).json({
+                    error: 'Message not found',
+                });
+            }
+
+            const peerId = result.senderId === req.user.id
+                ? result.recipientId
+                : result.senderId;
+
+            io.to(`user:${req.user.id}`).emit(
+                'chat:hidden',
+                {
+                    peerId,
+                    messageId,
+                }
+            );
+
+            emitUnreadCount(req.user.id, peerId);
+
+            res.set('Cache-Control', 'no-store');
+
+            return res.json({
+                ok: true,
+                scope: 'me',
+                ...result,
+            });
+        }
+    );
+
+    // Clear the viewer's chat history, not the peer's.
+    app.delete(
+        '/api/chats/:peerId',
+        requireAuth,
+        validateScheduledOrigin,
+        (req, res) => {
+            const peerId = Number(req.params.peerId);
+
+            if (
+                !Number.isSafeInteger(peerId) ||
+                peerId <= 0
+            ) {
+                return res.status(400).json({
+                    error: 'Invalid peer ID',
+                });
+            }
+
+            const result = store.hideChatForUser(
+                req.user.id, peerId
+            );
+
+            if (!result) {
+                return res.status(404).json({
+                    error: 'Chat not found',
+                });
+            }
+
+            io.to(`user:${req.user.id}`).emit(
+                'chat:cleared',
+                {
+                    peerId,
+                    hiddenThroughMessageId:
+                        result.hiddenThroughMessageId,
+                }
+            );
+
+            emitUnreadCount(req.user.id, peerId);
+
+            res.set('Cache-Control', 'no-store');
+
+            return res.json({
+                ok: true,
+                ...result,
+            });
+        }
+    );
+
+
+    app.delete(
+        '/api/messages/:id/all',
+        requireAuth,
+        validateScheduledOrigin,
+        (req, res) => {
+            const messageId = Number(req.params.id);
+
+            if (
+                !Number.isSafeInteger(messageId) ||
+                messageId <= 0
+            ) {
+                return res.status(400).json({
+                    error: 'Invalid message ID',
+                });
+            }
+
+            const result = store.recallMessageForAll(
+                req.user.id, messageId
+            );
+
+            if (!result) {
+                return res.status(404).json({
+                    error: 'Message not found',
+                });
+            }
+
+            if (result.changed) {
+                if (result.mediaFileName) {
+                    try {
+                        unlinkSync(join(
+                            mediaDirectory,
+                            result.mediaFileName
+                        ));
+                    } catch (error) {
+                        if (error?.code !== 'ENOENT') {
+                            console.error(
+                                '[Media] Recall cleanup failed:',
+                                error
+                            );
+                        }
+                    }
+                }
+
+                const event = {
+                    messageId: result.messageId,
+                    senderId: result.senderId,
+                    recipientId: result.recipientId,
+                    deletedForAllAt: result.deletedForAllAt,
+                };
+
+                io.to(`user:${result.senderId}`)
+                    .to(`user:${result.recipientId}`)
+                    .emit('chat:deleted', event);
+
+                emitUnreadCount(
+                    result.recipientId,
+                    result.senderId
+                );
+            }
+
+            res.set('Cache-Control', 'no-store');
+
+            return res.json({
+                ok: true,
+                scope: 'all',
+                messageId: result.messageId,
+                deletedForAllAt: result.deletedForAllAt,
+                changed: result.changed,
+            });
+        }
+    );
+
     app.get(
         '/api/messages/:peerId',
         requireAuth,
@@ -1248,8 +1646,14 @@ export function createAppServer(options = {}) {
                 });
             }
 
+            res.set('Cache-Control', 'no-store');
+
             res.json({
                 messages: store.getConversation(
+                    req.user.id,
+                    peerId
+                ),
+                visibility: store.getConversationVisibility(
                     req.user.id,
                     peerId
                 ),

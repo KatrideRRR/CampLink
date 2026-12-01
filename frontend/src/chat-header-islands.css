@@ -1,0 +1,262 @@
+/* CampLink: edge-to-edge iPhone layout and floating header */
+
+/* The mobile panels, rather than the shell, paint
+   the regions behind the status and home indicators. */
+.messenger.is-mobile {
+    padding-top: 0;
+    padding-bottom: 0;
+    --camplink-nav-top: 0px;
+    --camplink-nav-bottom: 0px;
+    --camplink-glass-safe-top:
+        env(safe-area-inset-top, 0px);
+    --camplink-glass-safe-bottom:
+        env(safe-area-inset-bottom, 0px);
+}
+
+:root.camplink-native-ios .messenger.is-mobile {
+    padding-top: 0;
+    padding-bottom: 0;
+    --camplink-nav-top: 0px;
+    --camplink-nav-bottom: 0px;
+    --camplink-glass-safe-top:
+        max(env(safe-area-inset-top, 0px), 59px);
+    --camplink-glass-safe-bottom:
+        max(env(safe-area-inset-bottom, 0px), 16px);
+}
+
+/* No extra home-indicator gap while keyboard is open. */
+:root.camplink-keyboard-open .messenger.is-mobile,
+:root.camplink-native-ios.camplink-keyboard-open
+.messenger.is-mobile {
+    --camplink-glass-safe-bottom: 0px;
+}
+
+.messenger.is-mobile .sidebar,
+.messenger.is-mobile .chat {
+    top: 0;
+    bottom: 0;
+    height: auto;
+}
+
+.messenger.is-mobile .sidebar {
+    border-right: 0;
+}
+
+/* Contacts: the same surface fills the top edge. */
+.messenger.is-mobile .sidebar-header {
+    padding-top: calc(
+        var(--camplink-glass-safe-top) + 10px
+    );
+    padding-bottom: 10px;
+    border-top: 0;
+    background: transparent;
+}
+
+/* Desktop still uses a conventional header. */
+.chat-header > div.chat-header-identity {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+    gap: 2px;
+}
+
+.chat-header > div.chat-header-trailing {
+    display: flex;
+    flex: 0 0 auto;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+}
+
+.chat-header-identity .contact-name-row {
+    min-width: 0;
+}
+
+.chat-header-identity strong {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.chat-header-status {
+    font-size: 11px;
+    line-height: 1.1;
+}
+
+/* Mobile: three independent floating islands. */
+.messenger.is-mobile .chat-header {
+    position: absolute;
+    top: calc(var(--camplink-glass-safe-top) + 7px);
+    left: 0;
+    right: 0;
+    z-index: 30;
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 9px;
+    min-height: 0;
+    padding: 0 12px;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    pointer-events: none;
+}
+
+.messenger.is-mobile .chat-header > * {
+    pointer-events: auto;
+}
+
+.messenger.is-mobile .chat-header .mobile-back,
+.messenger.is-mobile .chat-header > .chat-header-identity,
+.messenger.is-mobile .chat-header > .chat-header-trailing {
+    min-height: 46px;
+    border: 1px solid rgba(255,255,255,.10);
+    background: rgba(36, 41, 49, .76);
+    box-shadow: 0 6px 23px rgba(0,0,0,.13);
+    -webkit-backdrop-filter: blur(20px) saturate(140%);
+    backdrop-filter: blur(20px) saturate(140%);
+}
+
+.messenger.is-mobile .chat-header .mobile-back {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 46px;
+    padding: 0;
+    border-radius: 24px;
+    color: #f3f5f7;
+}
+
+.messenger.is-mobile .chat-header > .chat-header-identity {
+    justify-content: center;
+    width: 100%;
+    padding: 5px 12px;
+    border-radius: 25px;
+    text-align: center;
+    overflow: hidden;
+}
+
+.messenger.is-mobile .chat-header-identity
+.contact-name-row {
+    width: 100%;
+    justify-content: center;
+    gap: 6px;
+}
+
+.messenger.is-mobile .chat-header-identity strong {
+    font-size: 13px;
+    line-height: 1.25;
+}
+
+.messenger.is-mobile .chat-header-identity
+.chat-header-status {
+    display: block;
+    font-size: 10px;
+    color: #b7c8aa;
+}
+
+.messenger.is-mobile .chat-header > .chat-header-trailing {
+    height: 46px;
+    gap: 3px;
+    padding: 4px 5px 4px 4px;
+    border-radius: 25px;
+}
+
+.messenger.is-mobile .chat-header-avatar {
+    width: 36px;
+    height: 36px;
+    font-size: 14px;
+}
+
+.messenger.is-mobile .chat-header .chat-more-button {
+    display: grid;
+    place-items: center;
+    flex: 0 0 30px;
+    width: 30px;
+    height: 40px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 18px;
+    background: transparent;
+    color: #e7eaf0;
+    font-size: 24px;
+}
+
+.messenger.is-mobile
+.chat-header .chat-more-button:active {
+    background: rgba(255,255,255,.10);
+}
+
+/* Messages scroll beneath the glass, never below a
+   solid header or a black horizontal separator. */
+.messenger.is-mobile
+.chat-scroll-region .message-list {
+    padding-top: calc(
+        var(--camplink-glass-safe-top) + 73px
+    );
+    scroll-padding-top: calc(
+        var(--camplink-glass-safe-top) + 73px
+    );
+}
+
+/* Keep the offline banner visible below the islands. */
+.messenger.is-mobile .chat > .offline-banner {
+    margin-top: calc(
+        var(--camplink-glass-safe-top) + 69px
+    );
+}
+
+/* Restore the old bottom safe-area allowance
+   without shrinking the full-screen mobile panels. */
+.messenger.is-mobile .composer {
+    margin-bottom: calc(
+        9px + var(--camplink-glass-safe-bottom)
+    );
+}
+
+/* Light appearance. */
+:root[data-theme='light']
+.messenger.is-mobile .chat-header .mobile-back,
+:root[data-theme='light']
+.messenger.is-mobile .chat-header > .chat-header-identity,
+:root[data-theme='light']
+.messenger.is-mobile .chat-header > .chat-header-trailing {
+    background: rgba(255,255,255,.78);
+    border-color: rgba(70,80,90,.10);
+    color: #1d272e;
+    box-shadow: 0 6px 22px rgba(30,40,50,.09);
+}
+
+:root[data-theme='light']
+.messenger.is-mobile .chat-header .chat-more-button {
+    color: #263039;
+}
+
+:root[data-theme='light']
+.messenger.is-mobile .chat-header-identity
+.chat-header-status {
+    color: #607c2e;
+}
+
+@media (max-width: 360px) {
+    .messenger.is-mobile .chat-header {
+        gap: 6px;
+        padding-left: 8px;
+        padding-right: 8px;
+    }
+
+    .messenger.is-mobile .chat-header
+    > .chat-header-identity {
+        padding-left: 7px;
+        padding-right: 7px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .messenger.is-mobile .chat-header > * {
+        transition: none;
+    }
+}

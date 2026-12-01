@@ -3750,27 +3750,36 @@ body {
 
 
 /* CampLink: floating composer v1 */
+/* Compact split layout: attachment | message field + action */
 
 .messenger.is-mobile .composer {
     position: relative;
     z-index: 5;
+    display: flex;
     flex: 0 0 auto;
-    align-items: center;
-    min-height: 62px;
-    margin: 0 12px 9px;
-    padding: 7px 8px;
-    gap: 7px;
-    border: 1px solid rgba(255,255,255,.13);
-    border-radius: 30px;
-    background: #24282e;
-    box-shadow: 0 9px 28px rgba(0,0,0,.24);
+    align-items: flex-end;
+    min-height: 46px;
+    margin: 0 10px 6px;
+    padding: 0;
+    gap: 6px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
 }
 
-:root[data-theme='light']
-.messenger.is-mobile .composer {
-    background: #fff;
-    border-color: #e0e5e9;
-    box-shadow: 0 9px 28px rgba(30,45,50,.10);
+.messenger.is-mobile .composer-field {
+    display: flex;
+    flex: 1 1 0;
+    align-items: flex-end;
+    gap: 4px;
+    min-width: 0;
+    min-height: 44px;
+    padding: 3px 4px 3px 8px;
+    border: 1px solid rgba(255,255,255,.12);
+    border-radius: 24px;
+    background: #24282e;
+    box-shadow: 0 2px 9px rgba(0,0,0,.12);
 }
 
 .messenger.is-mobile .composer textarea,
@@ -3778,43 +3787,87 @@ body {
 .messenger.is-mobile .composer textarea {
     flex: 1 1 auto;
     min-width: 0;
-    min-height: 44px;
+    min-height: 36px;
     max-height: 136px;
-    padding: 11px 6px;
+    padding: 7px 5px;
     border: 0;
     border-radius: 18px;
     background: transparent;
     box-shadow: none;
     outline: none;
     font-size: 16px;
-    line-height: 22px;
+    line-height: 20px;
+}
+
+.messenger.is-mobile .composer textarea:focus,
+:root[data-theme='light']
+.messenger.is-mobile .composer textarea:focus {
+    border: 0;
+    outline: none;
+    box-shadow: none;
 }
 
 .messenger.is-mobile .composer .composer-attach {
-    flex: 0 0 42px;
-    width: 42px;
+    position: relative;
+    display: flex;
+    flex: 0 0 36px;
+    align-items: center;
+    justify-content: center;
+    align-self: flex-end;
+    width: 36px;
     height: 44px;
-    align-self: center;
 }
 
-.messenger.is-mobile .composer button.composer-plus,
-.messenger.is-mobile .composer button.composer-main-action,
-.messenger.is-mobile .composer button.composer-cancel {
-    flex: 0 0 42px;
-    width: 42px;
-    height: 42px;
-    min-height: 42px;
+.messenger.is-mobile .composer button.composer-plus {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+    margin: 0;
+    padding: 0;
+    border-radius: 50%;
+    background: #343a42;
+    color: #f0f3f6;
+}
+
+.messenger.is-mobile .composer button.composer-main-action {
+    display: grid;
+    place-items: center;
+    flex: 0 0 36px;
+    align-self: flex-end;
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
     margin: 0;
     padding: 0;
     border-radius: 50%;
 }
 
 .messenger.is-mobile .composer .composer-record-actions {
+    display: flex;
+    flex: 0 0 auto;
     align-items: center;
+    align-self: flex-end;
+    gap: 4px;
+}
+
+.messenger.is-mobile .composer button.composer-cancel,
+.messenger.is-mobile
+.composer.is-voice-recording button.composer-main-action {
+    display: grid;
+    place-items: center;
+    flex: 0 0 34px;
+    width: 34px;
+    height: 36px;
+    min-height: 36px;
+    margin: 0;
+    padding: 0;
+    border-radius: 50%;
 }
 
 .messenger.is-mobile .composer.is-voice-recording {
-    min-height: 62px;
+    min-height: 46px;
 }
 
 .messenger.is-mobile
@@ -3828,10 +3881,10 @@ body {
 .composer.is-voice-recording .voice-record-bar {
     flex: 1 1 auto;
     min-width: 0;
-    height: 44px;
-    min-height: 44px;
+    height: 36px;
+    min-height: 36px;
     margin: 0;
-    padding: 4px 3px;
+    padding: 2px 3px;
     border: 0;
     background: transparent;
     box-shadow: none;
@@ -3839,9 +3892,62 @@ body {
     transform: none;
 }
 
+.messenger.is-mobile .voice-record-main canvas {
+    height: 18px;
+}
+
+.messenger.is-mobile .voice-drag-mic {
+    width: 40px;
+    height: 40px;
+    right: 3px;
+    bottom: 47px;
+    box-shadow:
+        0 5px 16px rgba(0,0,0,.23),
+        0 0 0 5px rgba(232,255,114,.10);
+    transform:
+        translate3d(
+            calc(var(--voice-cancel-progress, 0) * -32px),
+            calc(var(--voice-lift, 0) * -62px),
+            0
+        )
+        scale(calc(1 + var(--voice-lift, 0) * .08));
+}
+
 .messenger.is-mobile .message-list {
     min-height: 0;
-    padding-bottom: 22px;
+    padding-bottom: 12px;
+}
+
+:root[data-theme='light']
+.messenger.is-mobile .composer-field {
+    background: #fff;
+    border-color: #e0e5e9;
+    box-shadow: 0 2px 9px rgba(30,45,50,.07);
+}
+
+:root[data-theme='light']
+.messenger.is-mobile .composer button.composer-plus {
+    background: #e9edf1;
+    color: #242a30;
+}
+
+@media (max-width: 380px) {
+    .messenger.is-mobile .composer {
+        margin-left: 6px;
+        margin-right: 6px;
+        gap: 5px;
+    }
+
+    .messenger.is-mobile .composer-field {
+        gap: 3px;
+        padding-left: 5px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .messenger.is-mobile .voice-drag-mic {
+        animation: none;
+    }
 }
 
 /* Scheduled send bottom sheet */
@@ -3877,18 +3983,33 @@ body {
     }
 }
 
-@media (max-width: 380px) {
-    .messenger.is-mobile .composer {
-        margin-left: 8px;
-        margin-right: 8px;
-        padding-left: 5px;
-        padding-right: 5px;
-        gap: 4px;
-    }
-}
 
 @media (prefers-reduced-motion: reduce) {
     .messenger.is-mobile .scheduled-dialog {
         animation: none;
     }
+}
+
+
+/* CampLink: stable iOS keyboard viewport v2 */
+
+/*
+ * VisualViewport already follows the iOS keyboard.
+ * Do not animate its measurements a second time.
+ */
+:root.camplink-native-ios .messenger.is-mobile {
+    padding-top: 0;
+    padding-bottom: 0;
+    top: 0;
+    height: 100dvh;
+    transition: none;
+}
+
+/*
+ * While the keyboard is visible, the chat must not reserve
+ * the bottom safe-area gap above the keyboard.
+ */
+:root.camplink-native-ios.camplink-keyboard-open
+.messenger.is-mobile {
+    --camplink-nav-bottom: 0px;
 }

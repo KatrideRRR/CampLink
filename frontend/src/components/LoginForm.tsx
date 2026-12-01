@@ -21,6 +21,7 @@ type Props = {
     error: string;
     onSubmit: (credentials: LoginCredentials) => Promise<boolean>;
     onRegister: () => void;
+    onForgotPassword: () => void;
     onPasskeyLogin: () => Promise<boolean>;
 };
 
@@ -28,6 +29,7 @@ export function LoginForm({
     error,
     onSubmit,
     onRegister,
+    onForgotPassword,
     onPasskeyLogin,
 }: Props) {
     const [mode, setMode] = useState<'phone' | 'email'>('phone');
@@ -208,6 +210,14 @@ export function LoginForm({
                         : 'Войти по лицу, отпечатку или ключу'}
                 </button>
             )}
+
+            <button
+                type="button"
+                className="forgot-password-action"
+                onClick={onForgotPassword}
+            >
+                Забыли пароль?
+            </button>
 
             <button
                 type="button"
