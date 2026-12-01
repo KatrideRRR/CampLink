@@ -3723,3 +3723,172 @@ body {
         height: 42px;
     }
 }
+
+/* CampLink: hold the send button to schedule */
+
+.composer button.composer-send-hold {
+    touch-action: manipulation;
+    -webkit-touch-callout: none;
+    user-select: none;
+    -webkit-user-select: none;
+    transition:
+        transform 180ms ease,
+        box-shadow 180ms ease,
+        background-color 180ms ease;
+}
+
+.composer button.composer-send-hold.is-holding {
+    transform: scale(.93);
+    box-shadow: 0 0 0 5px rgba(232, 255, 114, .22);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .composer button.composer-send-hold {
+        transition: none;
+    }
+}
+
+
+/* CampLink: floating composer v1 */
+
+.messenger.is-mobile .composer {
+    position: relative;
+    z-index: 5;
+    flex: 0 0 auto;
+    align-items: center;
+    min-height: 62px;
+    margin: 0 12px 9px;
+    padding: 7px 8px;
+    gap: 7px;
+    border: 1px solid rgba(255,255,255,.13);
+    border-radius: 30px;
+    background: #24282e;
+    box-shadow: 0 9px 28px rgba(0,0,0,.24);
+}
+
+:root[data-theme='light']
+.messenger.is-mobile .composer {
+    background: #fff;
+    border-color: #e0e5e9;
+    box-shadow: 0 9px 28px rgba(30,45,50,.10);
+}
+
+.messenger.is-mobile .composer textarea,
+:root[data-theme='light']
+.messenger.is-mobile .composer textarea {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 44px;
+    max-height: 136px;
+    padding: 11px 6px;
+    border: 0;
+    border-radius: 18px;
+    background: transparent;
+    box-shadow: none;
+    outline: none;
+    font-size: 16px;
+    line-height: 22px;
+}
+
+.messenger.is-mobile .composer .composer-attach {
+    flex: 0 0 42px;
+    width: 42px;
+    height: 44px;
+    align-self: center;
+}
+
+.messenger.is-mobile .composer button.composer-plus,
+.messenger.is-mobile .composer button.composer-main-action,
+.messenger.is-mobile .composer button.composer-cancel {
+    flex: 0 0 42px;
+    width: 42px;
+    height: 42px;
+    min-height: 42px;
+    margin: 0;
+    padding: 0;
+    border-radius: 50%;
+}
+
+.messenger.is-mobile .composer .composer-record-actions {
+    align-items: center;
+}
+
+.messenger.is-mobile .composer.is-voice-recording {
+    min-height: 62px;
+}
+
+.messenger.is-mobile
+.composer.is-voice-recording .composer-attach {
+    display: flex;
+    visibility: hidden;
+    pointer-events: none;
+}
+
+.messenger.is-mobile
+.composer.is-voice-recording .voice-record-bar {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 44px;
+    min-height: 44px;
+    margin: 0;
+    padding: 4px 3px;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    animation: none;
+    transform: none;
+}
+
+.messenger.is-mobile .message-list {
+    min-height: 0;
+    padding-bottom: 22px;
+}
+
+/* Scheduled send bottom sheet */
+
+.messenger.is-mobile .scheduled-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 9100;
+    align-items: flex-end;
+    justify-content: center;
+    padding: 12px 12px
+        max(12px, env(safe-area-inset-bottom, 0px));
+}
+
+.messenger.is-mobile .scheduled-dialog {
+    width: 100%;
+    max-height: min(80dvh, calc(100% - 12px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-radius: 24px;
+    animation: camplink-sheet-rise 220ms
+        cubic-bezier(.22, 1, .36, 1) both;
+}
+
+@keyframes camplink-sheet-rise {
+    from {
+        opacity: .7;
+        transform: translateY(24px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@media (max-width: 380px) {
+    .messenger.is-mobile .composer {
+        margin-left: 8px;
+        margin-right: 8px;
+        padding-left: 5px;
+        padding-right: 5px;
+        gap: 4px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .messenger.is-mobile .scheduled-dialog {
+        animation: none;
+    }
+}

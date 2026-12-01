@@ -21,7 +21,7 @@ test('scheduling uses server API', () => {
 
 test('composer can schedule without replacing normal send', () => {
     assert.match(app, /handleScheduleMessage/);
-    assert.match(app, /className="composer-schedule"/);
+    assert.match(app, /<HoldToSendButton/);
     assert.match(app, /<ScheduledSendDialog/);
     assert.match(app, /onSubmit=\{handleSend\}/);
     assert.match(app, /enqueueOutboxMessage/);
@@ -46,5 +46,5 @@ test('scheduled send UI supports mobile devices', () => {
     assert.match(css, /\.scheduled-overlay/);
     assert.match(css, /\.scheduled-dialog/);
     assert.match(css, /\.scheduled-confirm/);
-    assert.match(css, /\.composer button\.composer-schedule/);
+    assert.match(css, /\.composer button\.composer-send-hold/);
 });

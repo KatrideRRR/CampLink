@@ -100,6 +100,7 @@ import {
     type LoginCredentials,
 } from './components/LoginForm';
 import { VoiceRecordingBar } from './components/VoiceRecordingBar';
+import { HoldToSendButton } from './components/HoldToSendButton';
 import {
     classifyVoiceGesture,
     previewVoiceGesture,
@@ -4144,36 +4145,6 @@ function App() {
                                 />
                             )}
 
-                            {!recordingVoice &&
-                                !replyTo &&
-                                draft.trim() && (
-                                <button
-                                    type="button"
-                                    className="composer-schedule"
-                                    aria-label="Отправить позже"
-                                    title="Отложенная отправка"
-                                    disabled={uploadingMedia}
-                                    onClick={() =>
-                                        setScheduledDialogOpen(true)
-                                    }
-                                >
-                                    <svg
-                                        viewBox="0 0 24 24"
-                                        width="22"
-                                        height="22"
-                                        fill="none"
-                                        stroke="currentColor"
-                                        strokeWidth="1.8"
-                                        strokeLinecap="round"
-                                        strokeLinejoin="round"
-                                        aria-hidden="true"
-                                    >
-                                        <circle cx="12" cy="12" r="9" />
-                                        <path d="M12 7v5l3 2" />
-                                    </svg>
-                                </button>
-                            )}
-
                             {recordingVoice ? (
                                 <div className="composer-record-actions">
                                     <button
@@ -4225,33 +4196,14 @@ function App() {
                                     </button>
                                 </div>
                             ) : draft.trim() ? (
-                                <button
-                                    type="submit"
-                                    className="composer-main-action"
-                                    aria-label="Отправить сообщение"
+                                <HoldToSendButton
                                     disabled={uploadingMedia}
-                                    onMouseDown={(event) => {
-                                        if (mobileView) {
-                                            event.preventDefault();
-                                        }
+                                    canSchedule={!replyTo}
+                                    onSchedule={() => {
+                                        composerInputRef.current?.blur();
+                                        setScheduledDialogOpen(true);
                                     }}
-                                >
-                                    <svg
-                                        className="composer-action-icon"
-                                        xmlns="http://www.w3.org/2000/svg"
-                                        width="24"
-                                        height="24"
-                                        viewBox="0 0 24 24"
-                                        fill="none"
-                                        stroke="currentColor"
-                                        strokeWidth="2"
-                                        strokeLinecap="round"
-                                        strokeLinejoin="round"
-                                        aria-hidden="true"
-                                    >
-                                        <path d="M12 19V5M5 12l7-7 7 7" />
-                                    </svg>
-                                </button>
+                                />
                             ) : (
                                 <button
                                     type="button"
