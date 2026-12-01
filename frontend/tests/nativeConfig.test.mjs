@@ -35,13 +35,8 @@ function readConfig(bundled) {
     return JSON.parse(result.stdout);
 }
 
-test('default native build retains remote mode', () => {
-    const server = readConfig(false);
-
-    assert.equal(
-        server.appStartPath,
-        '/offline-shell.html'
-    );
+test('default native build loads local React', () => {
+    assert.equal(readConfig(false), null);
 });
 
 test('bundled native build loads local React', () => {

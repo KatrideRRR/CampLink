@@ -1,6 +1,7 @@
 import type { MessageMedia } from './services/media-types';
 import {
     useEffect,
+    useEffectEvent,
     useLayoutEffect,
     useRef,
     useState,
@@ -25,6 +26,13 @@ import {
     removeOutboxMessage,
     type QueuedMessage,
 } from './services/outbox';
+import { uploadQueuedMedia } from './services/media-delivery';
+import {
+    enqueueMedia,
+    listQueuedMedia,
+    removeQueuedMedia,
+    type QueuedMedia,
+} from './services/media-outbox';
 import { observeIosLifecycle } from './services/ios-native';
 import {
     clearOfflineCache,
@@ -583,14 +591,14 @@ function App() {
         };
     }, [mediaMenuOpen]);
 
-    const [pendingMedia, setPendingMedia] =
-        useState<{
-            blob: Blob;
-            kind: 'image' | 'voice';
-            peerId: number;
-            clientMessageId: string;
-            replyToMessageId: number | null;
-        } | null>(null);
+    const [queuedMedia, setQueuedMedia] =
+        useState<QueuedMedia[]>([]);
+    const pendingMedia = queuedMedia.find(
+        item =>
+            item.userId === me?.id &&
+            item.peerId === selectedPeerId
+    ) ?? null;
+    const mediaSendingRef = useRef(false);
     const [replyTo, setReplyTo] =
         useState<ChatMessage | null>(null);
     const [reactionMenuMessageId, setReactionMenuMessageId] =
@@ -1736,6 +1744,7 @@ function App() {
             clearRelayCredential(me.id);
             setRegisterMode(false);
             setMe(null);
+            setQueuedMedia([]);
             setPeers([]);
             setMessages([]);
             setConnected(false);
@@ -2486,6 +2495,7 @@ function App() {
         selectedPeerRef.current = null;
         setRegisterMode(false);
         setMe(null);
+        setQueuedMedia([]);
         setPeers([]);
         setSelectedPeerId(null);
         setMobileChatOpen(false);
@@ -2553,110 +2563,129 @@ function App() {
         }
     }
 
-    async function sendPreparedMedia(
-        item: {
-            blob: Blob;
-            kind: 'image' | 'voice';
-            peerId: number;
-            clientMessageId: string;
-            replyToMessageId: number | null;
-        }
-    ) {
-        if (!me || uploadingMedia) return;
-
-        if (!connected) {
-            setPendingMedia(item);
-            setError(
-                'Нет соединения. Вложение сохранено ' +
-                'до закрытия приложения. Повторите отправку.'
-            );
+    async function flushQueuedMedia() {
+        if (!me || !connected || mediaSendingRef.current) {
             return;
         }
 
-        if (item.blob.size > 8 * 1024 * 1024) {
-            setError('Вложение превышает 8 МБ');
-            return;
-        }
-
+        const userId = me.id;
+        mediaSendingRef.current = true;
         setUploadingMedia(true);
-        setError('');
 
-        const params = new URLSearchParams({
-            toUserId: String(item.peerId),
-            clientMessageId: item.clientMessageId,
-            kind: item.kind,
-        });
+        try {
+            while (true) {
+                const [item] = await listQueuedMedia(userId);
 
-        if (item.replyToMessageId !== null) {
-            params.set(
-                'replyToMessageId',
-                String(item.replyToMessageId)
+                if (!item) break;
+
+                const message =
+                    await uploadQueuedMedia<ChatMessage>(
+                        item,
+                        apiFetch,
+                        removeQueuedMedia
+                    );
+
+                saveOfflineMessages(
+                    userId,
+                    item.peerId,
+                    [message]
+                );
+
+                snapshotChatNow(userId);
+
+                if (selectedPeerRef.current === item.peerId) {
+                    setMessages(current =>
+                        mergeMessages(current, [message])
+                    );
+                }
+
+                setPeers(current => [...current]);
+                forceScrollAfterSendRef.current = true;
+
+                setQueuedMedia(await listQueuedMedia(userId));
+            }
+
+            setError('');
+        } catch {
+            setError(
+                'Вложения сохранены в очереди. ' +
+                'Отправка повторится при наличии связи.'
             );
+        } finally {
+            mediaSendingRef.current = false;
+            setUploadingMedia(false);
+
+            try {
+                setQueuedMedia(await listQueuedMedia(userId));
+            } catch {
+                setError('Не удалось прочитать очередь вложений');
+            }
+        }
+    }
+
+    async function discardPendingMedia() {
+        if (!me || !pendingMedia || uploadingMedia) {
+            return;
         }
 
         try {
-            const response = await apiFetch(
-                `/api/media/send?${params.toString()}`,
-                {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': item.blob.type,
-                    },
-                    body: item.blob,
-                }
+            await removeQueuedMedia(
+                me.id,
+                pendingMedia.clientMessageId
             );
 
-            if (!response.ok) {
-                throw new Error('Загрузка не удалась');
-            }
-
-            const result = await response.json() as {
-                ok: boolean;
-                message?: ChatMessage;
-            };
-
-            if (!result.ok || !result.message) {
-                throw new Error('Нет подтверждения сервера');
-            }
-
-            const message = result.message;
-
-            saveOfflineMessages(
-                me.id, item.peerId, [message]
-            );
-
-            snapshotChatNow(me.id);
-
-            if (selectedPeerRef.current === item.peerId) {
-                setMessages(current =>
-                    mergeMessages(current, [message])
-                );
-            }
-
-            setPeers(current => [...current]);
-            setPendingMedia(null);
-            setReplyTo(null);
-            setError('');
-            forceScrollAfterSendRef.current = true;
+            setQueuedMedia(await listQueuedMedia(me.id));
         } catch {
-            setPendingMedia(item);
-            setError(
-                'Вложение не отправлено. ' +
-                'Нажмите «Повторить».'
-            );
-        } finally {
-            setUploadingMedia(false);
+            setError('Не удалось удалить вложение из очереди');
         }
+    }
+
+    async function sendPreparedMedia(
+        item: Omit<QueuedMedia, 'userId' | 'createdAt'>
+    ) {
+        if (!me) return;
+
+        if (
+            item.blob.size === 0 ||
+            item.blob.size > 8 * 1024 * 1024
+        ) {
+            setError('Недопустимый размер вложения');
+            return;
+        }
+
+        try {
+            await enqueueMedia({
+                ...item,
+                userId: me.id,
+                createdAt: new Date().toISOString(),
+            });
+        } catch {
+            setError(
+                'Не удалось сохранить вложение на устройстве. ' +
+                'Проверьте свободное место.'
+            );
+            return;
+        }
+
+        setQueuedMedia(await listQueuedMedia(me.id));
+        setReplyTo(null);
+
+        if (!connected) {
+            setError(
+                'Вложение сохранено на устройстве. ' +
+                'Отправим его после восстановления связи.'
+            );
+            return;
+        }
+
+        await flushQueuedMedia();
     }
 
     async function choosePhoto(file?: File) {
         if (!file || selectedPeerId === null) return;
 
-        if (pendingMedia || uploadingMedia) {
-            setError(
-                'Сначала отправьте или удалите ' +
-                'предыдущее вложение.'
-            );
+        if (uploadingMedia) {
+            setError('Дождитесь завершения загрузки');
             return;
         }
 
@@ -2724,21 +2753,12 @@ function App() {
             return;
         }
 
-        if (pendingMedia) {
-            setError(
-                'Сначала отправьте или удалите ' +
-                'предыдущее вложение.'
-            );
-            return;
-        }
-
         if (
             !me ||
             selectedPeerId === null ||
-            uploadingMedia ||
-            !connected
+            uploadingMedia
         ) {
-            setError('Для голосовых нужна связь с сервером');
+            setError('Сейчас невозможно начать запись');
             return;
         }
 
@@ -3176,6 +3196,47 @@ function App() {
         }
     }
 
+
+    useEffect(() => {
+        if (!me) return;
+
+        let active = true;
+
+        void listQueuedMedia(me.id)
+            .then(items => {
+                if (active) setQueuedMedia(items);
+            })
+            .catch(() => {
+                if (active) {
+                    setError('Не удалось прочитать очередь вложений');
+                }
+            });
+
+        return () => {
+            active = false;
+        };
+    }, [me]);
+
+    const flushQueuedMediaOnReconnect = useEffectEvent(() => {
+        void flushQueuedMedia();
+    });
+
+    useEffect(() => {
+        if (!me || !connected) return;
+
+        const initial = window.setTimeout(() => {
+            flushQueuedMediaOnReconnect();
+        }, 0);
+
+        const timer = window.setInterval(() => {
+            flushQueuedMediaOnReconnect();
+        }, 15000);
+
+        return () => {
+            window.clearTimeout(initial);
+            window.clearInterval(timer);
+        };
+    }, [me, connected]);
 
     if (loading) {
         return <main className="loading">CampLink</main>;
@@ -3819,23 +3880,27 @@ function App() {
                         {pendingMedia && (
                             <div className="media-retry">
                                 <span>
-                                    Вложение ожидает отправки
+                                    Вложений в очереди: {
+                                        queuedMedia.filter(
+                                            item =>
+                                                item.userId === me.id &&
+                                                item.peerId === selectedPeerId
+                                        ).length
+                                    }
                                 </span>
                                 <button
                                     type="button"
-                                    disabled={uploadingMedia}
-                                    onClick={() => void sendPreparedMedia(
-                                        pendingMedia
-                                    )}
+                                    disabled={!connected || uploadingMedia}
+                                    onClick={() => void flushQueuedMedia()}
                                 >
                                     Повторить
                                 </button>
                                 <button
                                     type="button"
                                     disabled={uploadingMedia}
-                                    onClick={() => setPendingMedia(null)}
+                                    onClick={() => void discardPendingMedia()}
                                 >
-                                    Удалить
+                                    Удалить первое
                                 </button>
                             </div>
                         )}
@@ -3964,7 +4029,6 @@ function App() {
                                     aria-label="Прикрепить"
                                     aria-expanded={mediaMenuOpen}
                                     disabled={
-                                        !connected ||
                                         uploadingMedia ||
                                         recordingVoice
                                     }
@@ -4194,9 +4258,7 @@ function App() {
                                     className="composer-main-action"
                                     aria-label="Записать голосовое сообщение"
                                     title="Нажмите или удерживайте для записи"
-                                    disabled={
-                                        !connected || uploadingMedia
-                                    }
+                                    disabled={uploadingMedia}
                                     onPointerDown={beginVoicePointer}
                                     onContextMenu={event =>
                                         event.preventDefault()

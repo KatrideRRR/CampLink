@@ -54,13 +54,7 @@ const config: CapacitorConfig = {
             url: testServerUrl,
             errorPath: 'offline-shell.html',
         }
-        : bundledNative
-            ? undefined
-            : {
-                appStartPath: '/offline-shell.html',
-                allowNavigation: ['chat.camplink.ru'],
-                errorPath: 'offline-shell.html',
-            },
+        : undefined,
 };
 
 export default config;
