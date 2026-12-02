@@ -260,3 +260,68 @@
         transition: none;
     }
 }
+
+/* CampLink: floating footer and visible incoming hint v6 */
+
+/*
+ * Closed keyboard: leave visible space below the
+ * composer for the small scroll-down button.
+ *
+ * Open keyboard: preserve the existing 3px spacing.
+ */
+.messenger.is-mobile {
+    --camplink-footer-gap: calc(
+        var(--camplink-glass-safe-bottom, 16px) + 18px
+    );
+}
+
+.messenger.is-mobile form.composer {
+    bottom: var(--camplink-footer-gap);
+}
+
+/*
+ * During keyboard animations use the same gap
+ * as the existing native keyboard layout.
+ */
+:root.camplink-keyboard-open
+.messenger.is-mobile {
+    --camplink-footer-gap: 3px;
+}
+
+:root.camplink-keyboard-open
+.messenger.is-mobile form.composer {
+    bottom: 3px;
+}
+
+/*
+ * The incoming message hint belongs above the
+ * composer, never underneath it.
+ */
+.messenger.is-mobile
+.chat-scroll-region > .incoming-bottom-hint {
+    bottom: calc(
+        var(--camplink-composer-clearance, 58px)
+        + var(--camplink-footer-gap)
+        + 14px
+    );
+    z-index: 25;
+}
+
+/*
+ * Allow the last message to scroll fully above
+ * the floating composer when reaching chat bottom.
+ */
+.messenger.is-mobile
+.chat-scroll-region .message-list {
+    padding-bottom: calc(
+        var(--camplink-composer-clearance, 58px)
+        + var(--camplink-footer-gap)
+        + 16px
+    );
+}
+
+/*
+ * Do not change .jump-to-bottom:
+ * size, position, appearance and click handler stay
+ * exactly as they are.
+ */
